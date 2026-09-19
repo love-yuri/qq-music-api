@@ -17,13 +17,15 @@ set(CMAKE_SUPPRESS_DEVELOPER_WARNINGS 1 CACHE BOOL "Suppress developer warnings"
 set(CMAKE_CXX_STANDARD 23)
 
 # 实验性 import std 支持
-if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.3.0")
-  set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
-elseif(CMAKE_VERSION VERSION_GREATER_EQUAL "4.2.0" )
-  set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "d0edc3af-4c50-42ea-a356-e2862fe7a444")
-elseif(CMAKE_VERSION VERSION_GREATER_EQUAL "4.0.0")
-  set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "a9e1cf81-9932-4810-974b-6eccaf14e457")
-endif()
+if (CMAKE_VERSION VERSION_GREATER_EQUAL "4.4.0")                                                                    
+  set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "f35a9ac6-8463-4d38-8eec-5d6008153e7d")                                     
+elseif(CMAKE_VERSION VERSION_GREATER_EQUAL "4.3.0")                                                                 
+  set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")                                     
+elseif(CMAKE_VERSION VERSION_GREATER_EQUAL "4.2.0" )                                                                
+  set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "d0edc3af-4c50-42ea-a356-e2862fe7a444")                                     
+elseif(CMAKE_VERSION VERSION_GREATER_EQUAL "4.0.0")                                                                 
+  set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "a9e1cf81-9932-4810-974b-6eccaf14e457")                                     
+endif() 
 
 set(CMAKE_CXX_MODULE_STD 1)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
