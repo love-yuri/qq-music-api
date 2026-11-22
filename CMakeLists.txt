@@ -47,7 +47,7 @@ file(GLOB_RECURSE CPP_MODULES
 )
 
 # 使用 STATIC 库
-add_library(${PROJECT_NAME} STATIC ${CPP_MODULES})
+add_library(${PROJECT_NAME} STATIC)
 
 # 仅内部可见，json_utils.hpp 不对外暴露
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

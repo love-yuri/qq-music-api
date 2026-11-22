@@ -3,7 +3,7 @@
  */
 module;
 #include "core/json_utils.hpp"
-module qq_music_api:song_detail;
+export module qq_music_api:song_detail;
 
 import std;
 import :log;

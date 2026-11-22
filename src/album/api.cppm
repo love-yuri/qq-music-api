@@ -2,7 +2,7 @@
  * @Description: 专辑 API 内部实现（原始 HTTP 请求）
  */
 module;
-module qq_music_api:album_detail;
+export module qq_music_api:album_detail;
 
 import std;
 
