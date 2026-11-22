@@ -83,6 +83,7 @@ int main() {
 | 函数 | 说明 |
 |------|------|
 | `get_song_download_url(mid, format = m4a_format)` | 获取歌曲下载链接（需 QQ + cookie） |
+| `get_song_lyrics(mid)` | 获取解码后的 LRC 歌词原文（无需登录，无歌词或请求失败时返回空字符串） |
 
 ### 支持的音频格式
 

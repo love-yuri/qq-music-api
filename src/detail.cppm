@@ -154,4 +154,11 @@ struct SongReq1Type {
   SongDataType data;   // 数据
 };
 
-}
+
+/** QQ 音乐歌词响应。 */
+struct LyricResponse {
+  int retcode = -1;  // 接口状态码，0 表示成功
+  std::string lyric; // Base64 编码的 LRC 歌词
+};
+
+} // namespace qqmusic_api::song::detail

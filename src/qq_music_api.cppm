@@ -89,6 +89,15 @@ bool download_song_file(const std::string_view url, const std::filesystem::path 
   return detail::download_song_file(url, path);
 }
 
+/**
+ * 获取歌曲的 LRC 歌词，不需要登录。
+ * @param mid 歌曲 mid
+ * @return 解码后的 LRC 原文，未找到歌词或请求失败时返回空字符串
+ */
+std::string get_song_lyrics(const std::string_view mid) {
+  return detail::get_song_lyrics(mid);
+}
+
 } // namespace qqmusic_api::song
 
 export namespace qqmusic_api::album {

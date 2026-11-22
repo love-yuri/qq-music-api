@@ -1,5 +1,5 @@
 /*
- * @Description: 歌曲 API 内部实现（原始 HTTP 请求，不含 JSON 反序列化）
+ * @Description: 歌曲 API 内部实现
  */
 module;
 #include "core/json_utils.hpp"
@@ -9,8 +9,48 @@ import std;
 import :log;
 import :curl;
 import :config;
+import :detail;
 import :nodejs;
 import :song_result;
+
+namespace {
+
+/**
+ * 解码 QQ 音乐响应中的标准 Base64 文本。
+ * @param encoded Base64 编码字符串
+ * @return 解码后的文本，格式无效时返回空字符串
+ */
+std::string decode_base64(const std::string_view encoded) {
+  constexpr std::string_view kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; // Base64 字母表
+  if (encoded.size() % 4 != 0) {
+    return {};
+  }
+
+  const std::size_t padding = encoded.ends_with("==") ? 2 : (encoded.ends_with('=') ? 1 : 0);
+  const auto payload = encoded.substr(0, encoded.size() - padding);
+  std::string decoded;
+  decoded.reserve(encoded.size() / 4 * 3 - padding);
+  unsigned int buffer = 0;
+  unsigned int bits = 0;
+  for (const char symbol : payload) {
+    const auto value = kAlphabet.find(symbol);
+    if (value == std::string_view::npos) {
+      return {};
+    }
+    buffer = (buffer << 6) | static_cast<unsigned int>(value);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      decoded.push_back(static_cast<char>((buffer >> bits) & 0xff));
+    }
+  }
+  if ((buffer & ((1u << bits) - 1)) != 0) {
+    return {};
+  }
+  return decoded;
+}
+
+} // namespace
 
 namespace qqmusic_api::song::detail {
 
@@ -98,6 +138,38 @@ bool download_song_file(const std::string_view url, const std::filesystem::path 
   }
 
   return curl::download_to_file(url, path);
+}
+
+/**
+ * 请求 QQ 音乐歌词并解码返回的 LRC 原文。
+ * @param mid 歌曲 mid
+ * @return 解码后的 LRC，未找到歌词或请求失败时返回空字符串
+ */
+std::string get_song_lyrics(const std::string_view mid) {
+  if (mid.empty()) {
+    return {};
+  }
+
+  const auto response = curl::get(
+    "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
+    {
+      {"Referer", "https://y.qq.com/"},
+    },
+    {
+      {"songmid", mid},
+      {"format", "json"},
+      {"platform", "yqq.json"},
+      {"nobase64", "0"},
+    });
+  if (!response) {
+    return {};
+  }
+
+  const auto data = read_with_options<LyricResponse>(*response);
+  if (!data || data->retcode != 0) {
+    return {};
+  }
+  return decode_base64(data->lyric);
 }
 
 } // namespace qqmusic_api::song::detail
