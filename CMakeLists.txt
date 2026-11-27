@@ -72,9 +72,3 @@ if(MSVC)
       /wd5050 # 关闭警告: 模块未使用 UTF-8 编码
   )
 endif()
-
-set_target_properties(${PROJECT_NAME} PROPERTIES
-    AUTOMOC OFF
-    AUTOUIC OFF
-    AUTORCC OFF
-)
