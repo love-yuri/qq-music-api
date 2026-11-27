@@ -124,12 +124,12 @@ export enum class CurlError {
   InitFailed,
   PerformFailed,
   EncodeError,
-  InvalidParameter
+  InvalidParameter,
 };
 
 export class Curl final {
   std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl_{nullptr, curl_easy_cleanup};
-  std::string response_data_{}; // 响应数据
+  std::string response_data_; // 响应数据
 
   // 回调函数，用于接收数据
   static size_t write_callback(const char *contents, size_t size, size_t nmemb, Curl *request) {
@@ -224,7 +224,7 @@ using KeyValueList = std::vector<std::pair<std::string_view, std::string_view>>;
       return std::unexpected(CurlError::EncodeError);
     }
 
-    url_str += (url_str.find('?') == std::string::npos ? "?" : "&") + *query;
+    url_str += (!url_str.contains('?') ? "?" : "&") + *query;
   }
 
   curl_easy_setopt(curl, CURLOPT_URL, url_str.c_str());

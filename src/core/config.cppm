@@ -82,16 +82,15 @@ public:
   GlobalConfig(GlobalConfig &&) = delete;
   GlobalConfig &operator=(GlobalConfig &&) = delete;
 
-  std::string qq{};       // 用户qq
-  std::string cookie{};   // 用户cookie
+  std::string qq;         // 用户qq
+  std::string cookie;     // 用户cookie
   bool has_login = false; // 是否登录
 
   /**
    * 从文件中登录 默认使用 cookie.txt
    */
   void loginFromFile(const std::string_view path = "cookie.txt") {
-    try
-    {
+    try {
       const auto size = std::filesystem::file_size(path);
       std::ifstream file(path.data(), std::ios::binary);
       if (!file.is_open()) {
@@ -114,4 +113,3 @@ public:
 };
 
 export GlobalConfig qqmusic_api_config = {};
-
