@@ -73,17 +73,6 @@ if(MSVC)
   )
 endif()
 
-# 辅助函数: 将 script/ 复制到指定目标的输出目录
-# 消费方应在自己的 CMakeLists.txt 中调用: qq_music_api_copy_scripts(target_name)
-function(qq_music_api_copy_scripts TARGET_NAME)
-    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/script"
-            "$<TARGET_FILE_DIR:${TARGET_NAME}>/script"
-        COMMENT "Copying qq-music-api script/ to ${TARGET_NAME} output directory..."
-    )
-endfunction()
-
 set_target_properties(${PROJECT_NAME} PROPERTIES
     AUTOMOC OFF
     AUTOUIC OFF

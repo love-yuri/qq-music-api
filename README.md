@@ -1,6 +1,6 @@
 # qq-music-api
 
-使用 C++23 和 curl 实现的 QQ 音乐 API 封装库（静态库），依赖 libcurl 进行 HTTP 请求，通过 Node.js 子进程处理签名/加解密。
+使用 C++23 和 curl 实现的 QQ 音乐 API 封装库（静态库），依赖 libcurl 进行 HTTP 请求，签名/加解密为纯 C++ 实现，不需要 Node.js。
 
 ## 快速开始
 
@@ -9,7 +9,6 @@
 - CMake >= 3.29 + Ninja
 - C++23 编译器（MSVC / GCC >= 15 / Clang >= 19）
 - libcurl、[glaze](https://github.com/stephenberry/glaze)
-- Node.js（运行时加解密）
 
 ### 构建
 
@@ -24,9 +23,9 @@ cmake --build .
 ```cmake
 add_subdirectory(libs/qq-music-api)
 target_link_libraries(${PROJECT_NAME} qq_music_api)
-# 将加解密脚本拷贝到可执行文件目录（必须调用）
-qq_music_api_copy_scripts(${PROJECT_NAME})
 ```
+
+签名和加解密都编译在库里，运行时不需要额外文件。`qq_music_api_copy_scripts` 已废弃为空实现，工程里的调用可以直接删掉。
 
 ## 使用方式
 

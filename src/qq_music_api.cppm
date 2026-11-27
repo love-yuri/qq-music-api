@@ -9,7 +9,7 @@ export module qq_music_api;
 
 export import :curl;
 export import :config;
-export import :nodejs;
+export import :crypto;
 export import :playlist_result;
 export import :song_result;
 export import :user_result;

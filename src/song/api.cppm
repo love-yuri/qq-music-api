@@ -10,7 +10,7 @@ import :log;
 import :curl;
 import :config;
 import :detail;
-import :nodejs;
+import :crypto;
 import :song_result;
 
 namespace {
@@ -100,13 +100,13 @@ std::string get_song_download_url(const std::string_view mid, const SongFileForm
 
   const auto filename = std::format("{}{}.{}", format.s, mid, format.e);
   const auto sign_json = std::format(sign_data_json, filename, mid);
-  const auto url = std::string(base_url) + nodejs::get_sign(sign_json);
-  const auto sign_data = nodejs::get_encrypt(sign_json);
+  const auto url = std::string(base_url) + crypto::get_sign(sign_json);
+  const auto sign_data = crypto::get_encrypt(sign_json);
   const curl::KeyValueList headers = {
     {"cookie", qqmusic_api_config.cookie},
   };
 
-  return nodejs::get_decrypt(curl::post(url, sign_data, headers).value());
+  return crypto::get_decrypt(curl::post(url, sign_data, headers).value());
 }
 
 /**

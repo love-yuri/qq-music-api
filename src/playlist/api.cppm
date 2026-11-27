@@ -9,7 +9,7 @@ import std;
 import :log;
 import :curl;
 import :config;
-import :nodejs;
+import :crypto;
 import :playlist_result;
 
 namespace qqmusic_api::playlist::detail {
@@ -40,8 +40,8 @@ std::string playlist_api_base(const std::string_view sign_json) {
   }
 
   constexpr std::string_view base_url = "https://u6.y.qq.com/cgi-bin/musics.fcg?_=1763902346841&encoding=ag-1&sign=";
-  const auto url = std::string(base_url) + nodejs::get_sign(sign_json);
-  const auto sign_data = nodejs::get_encrypt(sign_json);
+  const auto url = std::string(base_url) + crypto::get_sign(sign_json);
+  const auto sign_data = crypto::get_encrypt(sign_json);
   const curl::KeyValueList headers = {
     {"cookie", qqmusic_api_config.cookie},
     {"accept", "application/octet-stream"},
@@ -49,7 +49,7 @@ std::string playlist_api_base(const std::string_view sign_json) {
     {"sec-ch-ua-mobile", "?0"},
     {"user-agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"},
   };
-  return nodejs::get_decrypt(curl::post(url, sign_data, headers).value());
+  return crypto::get_decrypt(curl::post(url, sign_data, headers).value());
 }
 
 /**
