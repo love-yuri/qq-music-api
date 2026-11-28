@@ -98,6 +98,25 @@ std::string get_song_lyrics(const std::string_view mid) {
   return detail::get_song_lyrics(mid);
 }
 
+/**
+ * 解析 LRC 歌词，展开重复时间标签并按播放时间排序。
+ * @param lrc UTF-8 歌词原文
+ * @return 排好序的歌词行，原文不是合法 UTF-8 或含 NUL 时返回空
+ */
+std::vector<LrcLine> parse_lrc(const std::string_view lrc) {
+  return detail::parse_lrc(lrc);
+}
+
+/**
+ * 查询当前播放时间对应的歌词行。
+ * @param lines 已按时间排序的歌词
+ * @param position_ms 播放时间（毫秒）
+ * @return 当前歌词，尚未开始时为空
+ */
+std::string_view line_at(const std::vector<LrcLine> &lines, const std::int64_t position_ms) {
+  return detail::line_at(lines, position_ms);
+}
+
 } // namespace qqmusic_api::song
 
 export namespace qqmusic_api::album {

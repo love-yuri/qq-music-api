@@ -57,6 +57,10 @@ int main() {
   std::string url = qqmusic_api::song::get_song_download_url("歌曲mid");
   // 指定格式
   url = qqmusic_api::song::get_song_download_url("歌曲mid", qqmusic_api::song::flac_format);
+
+  // 获取并解析歌词，查询 30 秒处的歌词行
+  const auto lines = qqmusic_api::song::parse_lrc(qqmusic_api::song::get_song_lyrics("歌曲mid"));
+  yuri::info("歌词: {}", qqmusic_api::song::line_at(lines, 30000));
 }
 ```
 
@@ -83,6 +87,8 @@ int main() {
 |------|------|
 | `get_song_download_url(mid, format = m4a_format)` | 获取歌曲下载链接（需 QQ + cookie） |
 | `get_song_lyrics(mid)` | 获取解码后的 LRC 歌词原文（无需登录，无歌词或请求失败时返回空字符串） |
+| `parse_lrc(lrc)` | 解析 LRC 原文，展开重复时间标签并按时间排序，返回 `LrcLine` 列表（原文不是合法 UTF-8 或含 NUL 时为空） |
+| `line_at(lines, position_ms)` | 查询播放时间（毫秒）对应的歌词行，尚未开始时返回空 |
 
 ### 支持的音频格式
 

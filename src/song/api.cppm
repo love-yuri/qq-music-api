@@ -52,6 +52,108 @@ std::string decode_base64(const std::string_view encoded) {
 
 } // namespace
 
+/**
+ * 校验文本是否为合法的 UTF-8 编码。
+ * @param text 待校验的文本
+ * @return 所有字节构成合法 UTF-8 且不含 NUL 时返回 true
+ */
+bool is_valid_utf8(const std::string_view text) {
+  // ASCII、双字节、三字节、四字节序列各自允许的码点范围，范围外的编码属于过长形式或超出 Unicode；
+  // NUL 同样视为非法，避免歌词行作为 C 字符串传递时被截断
+  constexpr std::pair<std::uint32_t, std::uint32_t> kRanges[] = {{0x1, 0x7f}, {0x80, 0x7ff}, {0x800, 0xffff}, {0x10000, 0x10ffff}};
+  for (std::size_t i = 0; i < text.size();) {
+    const auto lead = static_cast<unsigned char>(text[i]);
+    std::size_t length = 1; // ASCII 单字节
+    std::uint32_t code_point = lead;
+    if ((lead & 0xe0) == 0xc0) {
+      length = 2;
+      code_point = lead & 0x1f;
+    } else if ((lead & 0xf0) == 0xe0) {
+      length = 3;
+      code_point = lead & 0x0f;
+    } else if ((lead & 0xf8) == 0xf0) {
+      length = 4;
+      code_point = lead & 0x07;
+    } else if (lead >= 0x80) {
+      return false; // 孤立的续字节或非法首字节
+    }
+
+    if (length > 1) {
+      if (i + length > text.size()) {
+        return false; // 末尾序列不完整
+      }
+      for (std::size_t k = 1; k < length; ++k) {
+        const auto byte = static_cast<unsigned char>(text[i + k]);
+        if ((byte & 0xc0) != 0x80) {
+          return false; // 续字节必须形如 10xxxxxx
+        }
+        code_point = (code_point << 6) | (byte & 0x3f);
+      }
+    }
+    const auto &[low, high] = kRanges[length - 1];
+    // UTF-16 代理区（U+D800..U+DFFF）不允许出现在 UTF-8 中
+    if (code_point < low || code_point > high || (code_point >= 0xd800 && code_point <= 0xdfff)) {
+      return false;
+    }
+    i += length;
+  }
+  return true;
+}
+
+/**
+ * 解析完整的十进制整数。
+ * @param text 数字文本
+ * @return 解析结果，格式错误时为空
+ */
+std::optional<int> parse_integer(std::string_view text) {
+  if (!text.empty() && text.front() == '+') {
+    text.remove_prefix(1);
+  }
+  if (text.empty()) {
+    return std::nullopt;
+  }
+  int value = 0;
+  const auto *const end = text.data() + text.size();
+  const auto [ptr, error] = std::from_chars(text.data(), end, value);
+  if (error != std::errc{} || ptr != end) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+/**
+ * 将 LRC 时间标签转换为毫秒。
+ * @param tag LRC 时间标签内容，不含方括号
+ * @return 时间戳，格式错误时为空
+ */
+std::optional<std::int64_t> parse_timestamp(const std::string_view tag) {
+  const auto colon = tag.find(':');
+  if (colon == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const auto seconds_tag = tag.substr(colon + 1);
+  const auto dot = seconds_tag.find('.');
+  const auto minutes = parse_integer(tag.substr(0, colon));
+  const auto seconds = parse_integer(seconds_tag.substr(0, dot));
+  if (!minutes || *minutes < 0 || !seconds || *seconds < 0 || *seconds >= 60) {
+    return std::nullopt;
+  }
+
+  std::int64_t millis = (static_cast<std::int64_t>(*minutes) * 60 + *seconds) * 1000;
+  if (dot != std::string_view::npos) {
+    const auto fraction = seconds_tag.substr(dot + 1);
+    if (fraction.empty() || fraction.size() > 3 || fraction.find_first_not_of("0123456789") != std::string_view::npos) {
+      return std::nullopt;
+    }
+    int fraction_ms = *parse_integer(fraction);
+    for (auto digits = fraction.size(); digits < 3; ++digits) {
+      fraction_ms *= 10;
+    }
+    millis += fraction_ms;
+  }
+  return millis;
+}
+
 namespace qqmusic_api::song::detail {
 
 /**
@@ -170,6 +272,68 @@ std::string get_song_lyrics(const std::string_view mid) {
     return {};
   }
   return decode_base64(data->lyric);
+}
+
+/**
+ * 解析 LRC 歌词，展开重复时间标签并按播放时间排序。
+ * @param lrc UTF-8 歌词原文
+ * @return 排好序的歌词行
+ */
+std::vector<LrcLine> parse_lrc(std::string_view lrc) {
+  if (lrc.empty() || !is_valid_utf8(lrc)) {
+    return {};
+  }
+  if (lrc.starts_with("\xef\xbb\xbf")) {
+    lrc.remove_prefix(3);
+  }
+  std::vector<LrcLine> lines;
+  int offset_ms = 0;
+  for (const auto line_range : lrc | std::views::split('\n')) {
+    std::string_view line(line_range.begin(), line_range.end());
+    if (!line.empty() && line.back() == '\r') {
+      line.remove_suffix(1);
+    }
+    if (line.starts_with("[offset:") && line.ends_with(']')) {
+      offset_ms = parse_integer(line.substr(8, line.size() - 9)).value_or(offset_ms);
+      continue;
+    }
+
+    const auto first = lines.size();
+    while (line.starts_with('[')) {
+      const auto end = line.find(']');
+      if (end == std::string_view::npos) {
+        break;
+      }
+      const auto time = parse_timestamp(line.substr(1, end - 1));
+      if (!time) {
+        break;
+      }
+      lines.push_back({*time, {}});
+      line.remove_prefix(end + 1);
+    }
+    const auto start = line.find_first_not_of(" \t");
+    const auto end = line.find_last_not_of(" \t");
+    const auto text = start == std::string_view::npos ? std::string_view{} : line.substr(start, end - start + 1);
+    for (auto &entry : std::span(lines).subspan(first)) {
+      entry.text = text;
+    }
+  }
+  for (auto &[time_ms, text] : lines) {
+    time_ms -= offset_ms;
+  }
+  std::ranges::stable_sort(lines, {}, &LrcLine::time_ms);
+  return lines;
+}
+
+/**
+ * 查询当前播放时间对应的歌词行。
+ * @param lines 已按时间排序的歌词
+ * @param position_ms 播放时间（毫秒）
+ * @return 当前歌词，尚未开始时为空
+ */
+std::string_view line_at(const std::vector<LrcLine> &lines, const std::int64_t position_ms) {
+  const auto next = std::ranges::upper_bound(lines, position_ms, {}, &LrcLine::time_ms);
+  return next == lines.begin() ? std::string_view{} : std::prev(next)->text;
 }
 
 } // namespace qqmusic_api::song::detail

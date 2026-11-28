@@ -26,4 +26,10 @@ constexpr SongFileFormat mp3_320_format = {"M80", "mp3"};
 constexpr SongFileFormat ape_format     = {"A00", "ape"};
 constexpr SongFileFormat flac_format    = {"F00", "flac"};
 
+/** 一条带时间戳的 LRC 歌词。 */
+struct LrcLine {
+  std::int64_t time_ms; // 歌词开始时间（毫秒）
+  std::string text;     // 歌词文本，空行表示清屏
+};
+
 } // namespace qqmusic_api::song
