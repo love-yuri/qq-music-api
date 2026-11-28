@@ -13,6 +13,7 @@ export import :crypto;
 export import :playlist_result;
 export import :song_result;
 export import :user_result;
+export import :radio_result;
 export import :detail;
 
 import :log;
@@ -21,6 +22,7 @@ import :playlist_detail;
 import :song_detail;
 import :album_detail;
 import :user_detail;
+import :radio_detail;
 
 export namespace qqmusic_api::playlist {
 
@@ -154,3 +156,18 @@ UserInfoResult get_user_info() {
 }
 
 } // namespace qqmusic_api::user
+
+export namespace qqmusic_api::radio {
+
+/**
+ * 获取雷达「猜你喜欢」的推荐歌曲，强制要求qq和cookie
+ * 每次请求返回一批不同的推荐歌曲，推荐理由在 req_1.data.extras 中，与 tracks 的下标对应
+ * @param first_play 是否为本次电台的首次播放
+ * @param num 首曲之后追加的歌曲数量，目前不生效
+ * @return 推荐歌曲及推荐理由，未登录时 req_1.code 为 1000
+ */
+RadioGuessYouLikeResult get_guess_you_like(const bool first_play = true, const int num = 9) {
+  return detail::get_guess_you_like(first_play, num);
+}
+
+} // namespace qqmusic_api::radio

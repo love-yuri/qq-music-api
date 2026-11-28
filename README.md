@@ -61,6 +61,12 @@ int main() {
   // 获取并解析歌词，查询 30 秒处的歌词行
   const auto lines = qqmusic_api::song::parse_lrc(qqmusic_api::song::get_song_lyrics("歌曲mid"));
   yuri::info("歌词: {}", qqmusic_api::song::line_at(lines, 30000));
+
+  // 获取雷达「猜你喜欢」的推荐歌曲，每次调用返回一批不同的推荐
+  const auto guess = qqmusic_api::radio::get_guess_you_like();
+  for (auto &song : guess.req_1.data.tracks) {
+    yuri::info("推荐歌曲: {} - {}", song.name, song.singer[0].name);
+  }
 }
 ```
 
@@ -89,6 +95,12 @@ int main() {
 | `get_song_lyrics(mid)` | 获取解码后的 LRC 歌词原文（无需登录，无歌词或请求失败时返回空字符串） |
 | `parse_lrc(lrc)` | 解析 LRC 原文，展开重复时间标签并按时间排序，返回 `LrcLine` 列表（原文不是合法 UTF-8 或含 NUL 时为空） |
 | `line_at(lines, position_ms)` | 查询播放时间（毫秒）对应的歌词行，尚未开始时返回空 |
+
+### 命名空间 `qqmusic_api::radio`
+
+| 函数 | 说明 |
+|------|------|
+| `get_guess_you_like(first_play = true, num = 9)` | 获取雷达「猜你喜欢」的推荐歌曲（需 QQ + cookie），返回 `RadioGuessYouLikeResult`。歌曲在 `req_1.data.tracks`，推荐理由在 `req_1.data.extras`，两者下标对应；每次调用结果不同，单次返回数量由服务端决定（实测 3~5 首）。未登录时 `req_1.code` 为 1000，响应解析失败时为 -1 |
 
 ### 支持的音频格式
 
