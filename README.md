@@ -67,6 +67,14 @@ int main() {
   for (auto &song : guess.req_1.data.tracks) {
     yuri::info("推荐歌曲: {} - {}", song.name, song.singer[0].name);
   }
+
+  // 获取当前账号的「每日30首」
+  const auto daily = qqmusic_api::radio::get_daily_recommend();
+  if (daily.code == 0) {
+    for (const auto &song : daily.songs) {
+      yuri::info("每日推荐: {} ({})", song.name, song.mid);
+    }
+  }
 }
 ```
 
@@ -101,6 +109,7 @@ int main() {
 | 函数 | 说明 |
 |------|------|
 | `get_guess_you_like(first_play = true, num = 9)` | 获取雷达「猜你喜欢」的推荐歌曲（需 QQ + cookie），返回 `RadioGuessYouLikeResult`。歌曲在 `req_1.data.tracks`，推荐理由在 `req_1.data.extras`，两者下标对应；每次调用结果不同，单次返回数量由服务端决定（实测 3~5 首）。未登录时 `req_1.code` 为 1000，响应解析失败时为 -1 |
+| `get_daily_recommend()` | 获取当前账号的「每日30首」（需 QQ + cookie），返回 `DailyRecommendResult`。`code == 0` 时可读取 `playlist_id` 和 `songs`；未取得歌曲时为 `-1` 或服务端错误码。缺少配置或传输失败时会抛出异常 |
 
 ### 支持的音频格式
 

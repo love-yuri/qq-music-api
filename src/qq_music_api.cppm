@@ -23,6 +23,7 @@ import :song_detail;
 import :album_detail;
 import :user_detail;
 import :radio_detail;
+import :daily_recommend_detail;
 
 export namespace qqmusic_api::playlist {
 
@@ -168,6 +169,14 @@ export namespace qqmusic_api::radio {
  */
 RadioGuessYouLikeResult get_guess_you_like(const bool first_play = true, const int num = 9) {
   return detail::get_guess_you_like(first_play, num);
+}
+
+/**
+ * 获取当前账户的「每日30首」，需要配置 QQ 号和 Cookie。
+ * @return 日推歌单 ID 和歌曲列表，失败时返回非零状态码
+ */
+DailyRecommendResult get_daily_recommend() {
+  return detail::get_daily_recommend();
 }
 
 } // namespace qqmusic_api::radio

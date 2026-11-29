@@ -68,4 +68,10 @@ struct RadioGuessYouLikeResult {
   RadioReq1Type req_1; // 电台请求结果
 };
 
+struct DailyRecommendResult {
+  int code = -1;                   // 状态码，0 表示成功，-1 表示未取得日推歌曲
+  std::uint64_t playlist_id{};     // 日推歌单 ID，失败时为 0
+  std::vector<SonglistType> songs; // 日推歌曲列表
+};
+
 } // namespace qqmusic_api::radio
