@@ -336,4 +336,196 @@ using KeyValueList = std::vector<std::pair<std::string_view, std::string_view>>;
   return post(url, json_data, headers_map, "application/json");
 }
 
+/**
+ * 扩展响应：携带 Set-Cookie 与重定向信息（登录流程用）
+ */
+struct HttpResult {
+  std::string body;                     // 响应体
+  std::vector<std::string> set_cookies; // 响应中的 "name=value"（取自 Set-Cookie 头）
+  std::string redirect_url;             // follow_redirects=false 时的重定向地址
+};
+
+/**
+ * 扩展请求选项
+ */
+struct HttpOptions {
+  bool follow_redirects = true;          // 是否自动跟随重定向
+  std::vector<std::string> cookies;      // 请求携带的 "name=value" 列表
+  KeyValueList params;                   // URL 查询参数
+  long timeout_seconds = 30;             // 单次请求超时（秒）
+};
+
+namespace detail {
+
+/**
+ * 大小写不敏感前缀匹配
+ */
+bool starts_with_ignore_case(const std::string_view text, const std::string_view prefix) {
+  if (text.size() < prefix.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < prefix.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(text[i])) !=
+        std::tolower(static_cast<unsigned char>(prefix[i]))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * 从响应头中提取 Set-Cookie（仅保留 name=value，截断属性部分）
+ */
+size_t capture_set_cookie_header(char *buffer, const size_t size, const size_t nitems, void *userdata) {
+  const size_t total = size * nitems;
+  auto *output = static_cast<std::vector<std::string> *>(userdata);
+
+  std::string_view line(buffer, total);
+  while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+    line.remove_suffix(1);
+  }
+
+  if (constexpr std::string_view kPrefix = "Set-Cookie:"; starts_with_ignore_case(line, kPrefix)) {
+    auto value = line.substr(kPrefix.size());
+    while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
+      value.remove_prefix(1);
+    }
+    if (const auto semi = value.find(';'); semi != std::string_view::npos) {
+      value = value.substr(0, semi);
+    }
+    while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) {
+      value.remove_suffix(1);
+    }
+    if (!value.empty()) {
+      output->emplace_back(value);
+    }
+  }
+  return total;
+}
+
+/**
+ * 应用扩展选项到 curl 句柄（cookie 引擎、重定向、Set-Cookie 捕获）
+ */
+void apply_http_options(CURL *curl, const HttpOptions &options, HttpResult &result) {
+  // 空 COOKIEFILE 启用 cookie 引擎，便于读取响应 Set-Cookie
+  curl_easy_setopt(curl, CURLOPT_COOKIEFILE, "");
+  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, options.follow_redirects ? 1L : 0L);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, options.timeout_seconds);
+
+  if (!options.cookies.empty()) {
+    std::string header;
+    for (std::size_t i = 0; i < options.cookies.size(); ++i) {
+      if (i > 0) header += "; ";
+      header += options.cookies[i];
+    }
+    curl_easy_setopt(curl, CURLOPT_COOKIE, header.c_str());
+  }
+
+  curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, &capture_set_cookie_header);
+  curl_easy_setopt(curl, CURLOPT_HEADERDATA, &result.set_cookies);
+}
+
+} // namespace detail
+
+/**
+ * GET 请求（扩展版）：返回 body、Set-Cookie、重定向地址
+ */
+[[nodiscard]] std::expected<HttpResult, CurlError> get_ex(
+  const std::string_view url,
+  const KeyValueList &headers_map = {},
+  const HttpOptions &options = {}
+) {
+  Curl curl_ptr;
+  if (!curl_ptr.init()) {
+    return std::unexpected(CurlError::InitFailed);
+  }
+
+  const auto curl = curl_ptr.get();
+  std::string url_str(url);
+  if (!options.params.empty()) {
+    const auto query = build_query_string(curl, options.params);
+    if (!query) {
+      return std::unexpected(CurlError::EncodeError);
+    }
+    url_str += (!url_str.contains('?') ? "?" : "&") + *query;
+  }
+  curl_easy_setopt(curl, CURLOPT_URL, url_str.c_str());
+
+  HttpResult result;
+  detail::apply_http_options(curl, options, result);
+
+  CurlSlistPtr headers = nullptr;
+  if (!headers_map.empty()) {
+    headers = build_headers(headers_map);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
+  }
+
+  auto committed = curl_ptr.commit();
+  if (!committed) {
+    return std::unexpected(committed.error());
+  }
+  result.body = std::move(*committed);
+
+  if (!options.follow_redirects) {
+    if (char *redirect = nullptr;
+        curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &redirect) == CURLE_OK && redirect) {
+      result.redirect_url = redirect;
+    }
+  }
+  return result;
+}
+
+/**
+ * POST 表单请求（扩展版）
+ */
+[[nodiscard]] std::expected<HttpResult, CurlError> post_form_ex(
+  const std::string_view url,
+  const KeyValueList &form,
+  const KeyValueList &headers_map = {},
+  const HttpOptions &options = {}
+) {
+  Curl curl_ptr;
+  if (!curl_ptr.init()) {
+    return std::unexpected(CurlError::InitFailed);
+  }
+
+  const auto curl = curl_ptr.get();
+  std::string url_str(url);
+  if (!options.params.empty()) {
+    const auto query = build_query_string(curl, options.params);
+    if (!query) {
+      return std::unexpected(CurlError::EncodeError);
+    }
+    url_str += (!url_str.contains('?') ? "?" : "&") + *query;
+  }
+  curl_easy_setopt(curl, CURLOPT_URL, url_str.c_str());
+
+  const auto post_data = build_query_string(curl, form);
+  if (!post_data) {
+    return std::unexpected(CurlError::EncodeError);
+  }
+  curl_easy_setopt(curl, CURLOPT_POSTFIELDS, post_data->c_str());
+  curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(post_data->size()));
+
+  HttpResult result;
+  detail::apply_http_options(curl, options, result);
+
+  const auto headers = build_headers(headers_map, "application/x-www-form-urlencoded");
+  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
+
+  auto committed = curl_ptr.commit();
+  if (!committed) {
+    return std::unexpected(committed.error());
+  }
+  result.body = std::move(*committed);
+
+  if (!options.follow_redirects) {
+    if (char *redirect = nullptr;
+        curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &redirect) == CURLE_OK && redirect) {
+      result.redirect_url = redirect;
+    }
+  }
+  return result;
+}
+
 } // namespace curl

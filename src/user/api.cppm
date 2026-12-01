@@ -7,7 +7,7 @@ export module qq_music_api:user_detail;
 
 import std;
 import :curl;
-import :config;
+import :session;
 import :user_result;
 
 namespace qqmusic_api::user::detail {
@@ -21,7 +21,7 @@ UserInfoResult get_user_info() {
   const auto res = curl::get(
     url,
     {{"referer", "https://y.qq.com/n/ryqq_v2/profile"},
-     {"cookie", qqmusic_api_config.cookie}});
+     {"cookie", qqmusic_session.cookie()}});
 
   return read_json<UserInfoResult>(res.value());
 }

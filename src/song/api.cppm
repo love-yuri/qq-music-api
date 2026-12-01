@@ -8,7 +8,7 @@ export module qq_music_api:song_detail;
 import std;
 import :log;
 import :curl;
-import :config;
+import :session;
 import :detail;
 import :crypto;
 import :song_result;
@@ -163,7 +163,7 @@ namespace qqmusic_api::song::detail {
  * @return 原始响应字符串
  */
 std::string get_song_download_url(const std::string_view mid, const SongFileFormat &format = m4a_format) {
-  if (qqmusic_api_config.qq.empty() || qqmusic_api_config.cookie.empty()) {
+  if (qqmusic_session.qq().empty() || qqmusic_session.cookie().empty()) {
     throw std::runtime_error(std::format("{} 需要用户qq以及cookie!", __FUNCTION__));
   }
 
@@ -205,7 +205,7 @@ std::string get_song_download_url(const std::string_view mid, const SongFileForm
   const auto url = std::string(base_url) + crypto::get_sign(sign_json);
   const auto sign_data = crypto::get_encrypt(sign_json);
   const curl::KeyValueList headers = {
-    {"cookie", qqmusic_api_config.cookie},
+    {"cookie", qqmusic_session.cookie()},
   };
 
   return crypto::get_decrypt(curl::post(url, sign_data, headers).value());

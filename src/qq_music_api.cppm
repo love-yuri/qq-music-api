@@ -8,12 +8,13 @@ module;
 export module qq_music_api;
 
 export import :curl;
-export import :config;
+export import :session;
 export import :crypto;
 export import :playlist_result;
 export import :song_result;
 export import :user_result;
 export import :radio_result;
+export import :auth_result;
 export import :detail;
 
 import :log;
@@ -24,6 +25,7 @@ import :album_detail;
 import :user_detail;
 import :radio_detail;
 import :daily_recommend_detail;
+import :auth_detail;
 
 export namespace qqmusic_api::playlist {
 
@@ -180,3 +182,42 @@ DailyRecommendResult get_daily_recommend() {
 }
 
 } // namespace qqmusic_api::radio
+
+export namespace qqmusic_api::auth {
+
+/**
+ * 发起扫码登录：获取 QQ 登录二维码并启动内部轮询线程
+ * 每次状态变化都会调用 on_update（在轮询线程触发，UI 需自行切换到主线程）
+ * 无需已有登录态；重复调用会取消上一次登录
+ * @param on_update 状态变化回调，Done 时携带完整凭证（cookie 已同步到 qqmusic_session）
+ * @return PNG 二维码字节，失败时 success=false 且 message 说明原因
+ */
+LoginResult login(QrStatusCallback on_update) {
+  return detail::login(std::move(on_update));
+}
+
+/**
+ * 停止轮询并等待线程退出（关闭登录界面时调用）
+ */
+void cancel() {
+  detail::cancel();
+}
+
+/**
+ * 凭证续期：优先用 psrf_* 完整字段刷新，失败则降级为 musickey 续期
+ * 成功后新 cookie 已同步到 qqmusic_session
+ * @return expires_in 为刷新后 musickey 剩余有效秒数
+ */
+RefreshResult refresh() {
+  return detail::refresh();
+}
+
+/**
+ * 服务端校验登录态
+ * @return true 表示已过期或未登录；网络异常时视为未过期
+ */
+bool check_expired() {
+  return detail::check_expired();
+}
+
+} // namespace qqmusic_api::auth

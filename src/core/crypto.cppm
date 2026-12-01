@@ -890,6 +890,20 @@ std::array<unsigned char, 12> random_iv() {
 export namespace crypto {
 
 /**
+ * QQ 系 hash33 算法（ptqrtoken / g_tk 计算）
+ * @param s 待哈希字符串
+ * @param h 初始值，g_tk/ptqrtoken 场景传 5381
+ * @return 哈希结果（已掩码 0x7FFFFFFF）
+ */
+unsigned hash33(const std::string_view s, const unsigned h = 0) {
+  unsigned hash = h;
+  for (const unsigned char ch : s) {
+    hash = (hash << 5) + hash + ch;
+  }
+  return 2147483647U & hash;
+}
+
+/**
  * 获取发送需要的 sign
  * @param data 请求数据（JSON 文本）
  * @return sign 参数，即 "zzc" 开头的字符串
