@@ -43,9 +43,7 @@ RadioGuessYouLikeResult get_guess_you_like(const bool first_play = true, const i
   )";
 
   const auto sign_json = std::format(sign_data_json, first_play ? 1 : 0, num);
-  // 签名、加密、解密流程与歌单接口一致，复用歌单域的请求基座
   const auto response = playlist::detail::playlist_api_base(sign_json);
-  // 未登录时接口只返回状态码，tracks、extras 等字段为 null，跳过 null 成员以保留状态码
   return read_json<RadioGuessYouLikeResult, kSkipNullOptions>(response);
 }
 

@@ -74,13 +74,12 @@ DailyRecommendResult get_daily_recommend() {
     }
   })";
   const auto response = playlist::detail::playlist_api_base(kRequest);
-  const auto feed = read_json<RecommendResponse, kSkipNullOptions>(response);
-  const auto feed_code = feed.code != 0 ? feed.code : feed.req_1.code;
-  if (feed_code != 0) {
+  const auto [code, req_1] = read_json<RecommendResponse, kSkipNullOptions>(response);
+  if (const auto feed_code = code != 0 ? code : req_1.code; feed_code != 0) {
     return {.code = feed_code};
   }
 
-  const auto playlist_id = daily_playlist_id(feed.req_1.data);
+  const auto playlist_id = daily_playlist_id(req_1.data);
   if (playlist_id == 0) {
     return {};
   }
