@@ -9,7 +9,7 @@ import :radio_result;
 namespace qqmusic_api::radio::detail {
 
 struct RecommendCard {
-  int subtype{};  // 推荐卡片子类型
+  int subtype {}; // 推荐卡片子类型
   std::string id; // 卡片关联的歌单 ID（字符串）
 };
 
@@ -48,10 +48,10 @@ std::uint64_t daily_playlist_id(const RecommendFeed &feed) {
         if (card.subtype != kDailyRecommendSubtype) {
           continue;
         }
-        std::uint64_t id{};
+        std::uint64_t id {};
         const auto end = card.id.data() + card.id.size();
         const auto [ptr, error] = std::from_chars(card.id.data(), end, id);
-        if (error == std::errc{} && ptr == end && id != 0) {
+        if (error == std::errc {} && ptr == end && id != 0) {
           return id;
         }
       }
@@ -76,7 +76,7 @@ DailyRecommendResult get_daily_recommend() {
   const auto response = playlist::detail::playlist_api_base(kRequest);
   const auto [code, req_1] = read_json<RecommendResponse, kSkipNullOptions>(response);
   if (const auto feed_code = code != 0 ? code : req_1.code; feed_code != 0) {
-    return {.code = feed_code};
+    return { .code = feed_code };
   }
 
   const auto playlist_id = daily_playlist_id(req_1.data);
@@ -88,13 +88,13 @@ DailyRecommendResult get_daily_recommend() {
   auto playlist = playlist::detail::get_user_playlists_detail(playlist_id, 0, kDailySongCount);
   const auto playlist_code = playlist.code != 0 ? playlist.code : playlist.req_1.code;
   if (playlist_code != 0) {
-    return {.code = playlist_code};
+    return { .code = playlist_code };
   }
   auto &songs = playlist.req_1.data.songlist;
   if (songs.empty()) {
     return {};
   }
-  return {.code = 0, .playlist_id = playlist_id, .songs = std::move(songs)};
+  return { .code = 0, .playlist_id = playlist_id, .songs = std::move(songs) };
 }
 
 } // namespace qqmusic_api::radio::detail

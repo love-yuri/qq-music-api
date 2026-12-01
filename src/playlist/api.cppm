@@ -25,7 +25,10 @@ UserPlaylistsResult get_user_playlists(const int size = 11) {
   const auto res = curl::get(
     std::format(baseUrl, qqmusic_session.qq(), size),
     {{"referer", "https://y.qq.com/"},
-     {"cookie", qqmusic_session.cookie()}});
+     {
+       "cookie",
+       qqmusic_session.cookie(),
+     }});
 
   return read_json<UserPlaylistsResult>(res.value());
 }

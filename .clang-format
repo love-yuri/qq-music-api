@@ -5,8 +5,8 @@ Language: Cpp
 # 访问说明符(public、private等)的偏移
 AccessModifierOffset: -2
 
-# 开括号(开圆括号、开尖括号、开方括号)后的对齐: Align, DontAlign, AlwaysBreak(总是在开括号后换行)
-AlignAfterOpenBracket: Align
+# 开括号(开圆括号、开尖括号、开方括号)后的对齐: Align, DontAlign, AlwaysBreak(总是在开括号后换行), BlockIndent
+AlignAfterOpenBracket: BlockIndent
 
 # 连续赋值时，对齐所有等号
 AlignConsecutiveAssignments: false
@@ -23,11 +23,14 @@ AlignOperands: true
 # 对齐连续的尾随的注释
 AlignTrailingComments: true
 
+# 最后一行换行
+InsertNewlineAtEOF: true
+
 # 不允许函数声明的所有参数在放在下一行
 AllowAllParametersOfDeclarationOnNextLine: false
 
 # 不允许短的块放在同一行
-AllowShortBlocksOnASingleLine: true
+AllowShortBlocksOnASingleLine: "Empty"
 
 # 允许短的case标签放在同一行
 AllowShortCaseLabelsOnASingleLine: true
@@ -41,7 +44,7 @@ AllowShortIfStatementsOnASingleLine: true
 # 允许短的循环保持在同一行
 AllowShortLoopsOnASingleLine: true
 
-# 总是在返回类型后换行: None, All, TopLevel(顶级函数，不包括在类中的函数), 
+# 总是在返回类型后换行: None, All, TopLevel(顶级函数，不包括在类中的函数),
 # AllDefinitions(所有的定义，不包括声明), TopLevelDefinitions(所有的顶级函数的定义)
 AlwaysBreakAfterReturnType: None
 
@@ -49,7 +52,7 @@ AlwaysBreakAfterReturnType: None
 AlwaysBreakBeforeMultilineStrings: true
 
 # 总是在template声明后换行
-AlwaysBreakTemplateDeclarations: true
+BreakTemplateDeclarations: "Yes"
 
 # false表示函数实参要么都在同一行，要么都各自一行
 BinPackArguments: false
@@ -108,7 +111,7 @@ BreakConstructorInitializers: AfterColon
 BreakStringLiterals: false
 
 # 每行字符的限制，0表示没有限制
-ColumnLimit: 0
+ColumnLimit: 100
 
 CompactNamespaces: true
 
@@ -122,7 +125,7 @@ ConstructorInitializerIndentWidth: 2
 ContinuationIndentWidth: 2
 
 # 去除C++11的列表初始化的大括号{后和}前的空格
-Cpp11BracedListStyle: true
+Cpp11BracedListStyle: false
 
 # 继承最常用的指针和引用的对齐方式
 DerivePointerAlignment: false
@@ -131,7 +134,7 @@ DerivePointerAlignment: false
 FixNamespaceComments: true
 
 # 缩进case标签
-IndentCaseLabels: false
+IndentCaseLabels: true
 
 IndentPPDirectives: None
 
@@ -154,7 +157,7 @@ NamespaceIndentation: None
 PointerAlignment: Right
 
 # 允许重新排版注释
-ReflowComments: true
+ReflowComments: "Always"
 
 # 允许排序#include
 SortIncludes: false
@@ -171,7 +174,8 @@ SpaceAfterTemplateKeyword: true
 # 在赋值运算符之前添加空格
 SpaceBeforeAssignmentOperators: true
 
-# SpaceBeforeCpp11BracedList: true
+# 在 C++11 花括号初始化列表前添加空格: ControlColorOverrides hovered{...} → hovered {...}
+SpaceBeforeCpp11BracedList: true
 
 # SpaceBeforeCtorInitializerColon: true
 
@@ -204,7 +208,7 @@ SpacesInParentheses: false
 SpacesInSquareBrackets: false
 
 # 标准: Cpp03, Cpp11, Auto
-Standard: Cpp11
+Standard: Latest
 
 # tab宽度
 TabWidth: 2

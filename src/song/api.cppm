@@ -21,7 +21,8 @@ namespace {
  * @return 解码后的文本，格式无效时返回空字符串
  */
 std::string decode_base64(const std::string_view encoded) {
-  constexpr std::string_view kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; // Base64 字母表
+  constexpr std::string_view kAlphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; // Base64 字母表
   if (encoded.size() % 4 != 0) {
     return {};
   }
@@ -60,7 +61,9 @@ std::string decode_base64(const std::string_view encoded) {
 bool is_valid_utf8(const std::string_view text) {
   // ASCII、双字节、三字节、四字节序列各自允许的码点范围，范围外的编码属于过长形式或超出 Unicode；
   // NUL 同样视为非法，避免歌词行作为 C 字符串传递时被截断
-  constexpr std::pair<std::uint32_t, std::uint32_t> kRanges[] = {{0x1, 0x7f}, {0x80, 0x7ff}, {0x800, 0xffff}, {0x10000, 0x10ffff}};
+  constexpr std::pair<std::uint32_t, std::uint32_t> kRanges[] = {
+    { 0x1, 0x7f }, { 0x80, 0x7ff }, { 0x800, 0xffff }, { 0x10000, 0x10ffff }
+  };
   for (std::size_t i = 0; i < text.size();) {
     const auto lead = static_cast<unsigned char>(text[i]);
     std::size_t length = 1; // ASCII 单字节
@@ -115,7 +118,7 @@ std::optional<int> parse_integer(std::string_view text) {
   int value = 0;
   const auto *const end = text.data() + text.size();
   const auto [ptr, error] = std::from_chars(text.data(), end, value);
-  if (error != std::errc{} || ptr != end) {
+  if (error != std::errc {} || ptr != end) {
     return std::nullopt;
   }
   return value;
@@ -142,7 +145,10 @@ std::optional<std::int64_t> parse_timestamp(const std::string_view tag) {
   std::int64_t millis = (static_cast<std::int64_t>(*minutes) * 60 + *seconds) * 1000;
   if (dot != std::string_view::npos) {
     const auto fraction = seconds_tag.substr(dot + 1);
-    if (fraction.empty() || fraction.size() > 3 || fraction.find_first_not_of("0123456789") != std::string_view::npos) {
+    if (
+      fraction.empty() || fraction.size() > 3
+      || fraction.find_first_not_of("0123456789") != std::string_view::npos
+    ) {
       return std::nullopt;
     }
     int fraction_ms = *parse_integer(fraction);
@@ -162,12 +168,14 @@ namespace qqmusic_api::song::detail {
  * @param format 目标格式，请确保歌曲有该音源
  * @return 原始响应字符串
  */
-std::string get_song_download_url(const std::string_view mid, const SongFileFormat &format = m4a_format) {
+std::string
+get_song_download_url(const std::string_view mid, const SongFileFormat &format = m4a_format) {
   if (qqmusic_session.qq().empty() || qqmusic_session.cookie().empty()) {
     throw std::runtime_error(std::format("{} 需要用户qq以及cookie!", __FUNCTION__));
   }
 
-  constexpr std::string_view base_url = "https://u6.y.qq.com/cgi-bin/musics.fcg?_=1764590219737&encoding=ag-1&sign=";
+  constexpr std::string_view base_url =
+    "https://u6.y.qq.com/cgi-bin/musics.fcg?_=1764590219737&encoding=ag-1&sign=";
   constexpr auto sign_data_json = R"(
     {{
       "comm": {{
@@ -205,7 +213,7 @@ std::string get_song_download_url(const std::string_view mid, const SongFileForm
   const auto url = std::string(base_url) + crypto::get_sign(sign_json);
   const auto sign_data = crypto::get_encrypt(sign_json);
   const curl::KeyValueList headers = {
-    {"cookie", qqmusic_session.cookie()},
+    { "cookie", qqmusic_session.cookie() },
   };
 
   return crypto::get_decrypt(curl::post(url, sign_data, headers).value());
@@ -217,10 +225,13 @@ std::string get_song_download_url(const std::string_view mid, const SongFileForm
  * @param format 目标文件格式
  * @return 完整下载 URL，失败时返回空字符串
  */
-std::string resolve_song_download_url(const std::string_view mid, const SongFileFormat &format = m4a_format) {
+std::string
+resolve_song_download_url(const std::string_view mid, const SongFileFormat &format = m4a_format) {
   const auto res = get_song_download_url(mid, format);
-  if (const auto [sip, midurlinfo] = read_json<SongDownloadUrlResult>(res).req_1.data;
-      !sip.empty() && !midurlinfo.empty()) {
+  if (
+    const auto [sip, midurlinfo] = read_json<SongDownloadUrlResult>(res).req_1.data;
+    !sip.empty() && !midurlinfo.empty()
+  ) {
     return sip.front() + midurlinfo.front().purl;
   }
 
@@ -255,14 +266,15 @@ std::string get_song_lyrics(const std::string_view mid) {
   const auto response = curl::get(
     "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
     {
-      {"Referer", "https://y.qq.com/"},
+      { "Referer", "https://y.qq.com/" },
     },
     {
-      {"songmid", mid},
-      {"format", "json"},
-      {"platform", "yqq.json"},
-      {"nobase64", "0"},
-    });
+      { "songmid", mid },
+      { "format", "json" },
+      { "platform", "yqq.json" },
+      { "nobase64", "0" },
+    }
+  );
   if (!response) {
     return {};
   }
@@ -308,12 +320,13 @@ std::vector<LrcLine> parse_lrc(std::string_view lrc) {
       if (!time) {
         break;
       }
-      lines.push_back({*time, {}});
+      lines.push_back({ *time, {} });
       line.remove_prefix(end + 1);
     }
     const auto start = line.find_first_not_of(" \t");
     const auto end = line.find_last_not_of(" \t");
-    const auto text = start == std::string_view::npos ? std::string_view{} : line.substr(start, end - start + 1);
+    const auto text =
+      start == std::string_view::npos ? std::string_view {} : line.substr(start, end - start + 1);
     for (auto &entry : std::span(lines).subspan(first)) {
       entry.text = text;
     }
@@ -333,7 +346,7 @@ std::vector<LrcLine> parse_lrc(std::string_view lrc) {
  */
 std::string_view line_at(const std::vector<LrcLine> &lines, const std::int64_t position_ms) {
   const auto next = std::ranges::upper_bound(lines, position_ms, {}, &LrcLine::time_ms);
-  return next == lines.begin() ? std::string_view{} : std::prev(next)->text;
+  return next == lines.begin() ? std::string_view {} : std::prev(next)->text;
 }
 
 } // namespace qqmusic_api::song::detail
