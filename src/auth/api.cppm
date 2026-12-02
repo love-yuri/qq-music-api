@@ -538,7 +538,7 @@ complete_qr_login(const std::string &uin, const std::string &sigx) {
   }
 
   // 4. 写入认证会话（仅内存，落盘交给调用方）
-  qqmusic_session.set_cookie(build_credential_cookie(qqmusic_session.cookie(), data, p_skey));
+  qqmusic_session->set_cookie(build_credential_cookie(qqmusic_session->cookie(), data, p_skey));
   return {};
 }
 
@@ -623,8 +623,8 @@ void poll_qr_loop(const std::string &qrsig, const std::stop_token &stop) {
                 session.state = QrState::Done;
                 session.message = "登录成功";
                 session.has_credential = true;
-                session.cookie = qqmusic_session.cookie();
-                session.qq = qqmusic_session.qq();
+                session.cookie = qqmusic_session->cookie();
+                session.qq = qqmusic_session->qq();
               });
             } else {
               const auto message = done.error();
@@ -730,7 +730,7 @@ RefreshResult refresh() {
   using detail::login_error_message;
   using detail::post_login_cgi;
 
-  if (!qqmusic_session.has_login()) {
+  if (!qqmusic_session->has_login()) {
     return {
       false,
       -1,
@@ -739,17 +739,17 @@ RefreshResult refresh() {
     };
   }
 
-  auto musickey = qqmusic_session.get_cookie_value("qm_keyst");
+  auto musickey = qqmusic_session->get_cookie_value("qm_keyst");
   if (musickey.empty()) {
-    musickey = qqmusic_session.get_cookie_value("qqmusic_key");
+    musickey = qqmusic_session->get_cookie_value("qqmusic_key");
   }
 
-  const auto openid = qqmusic_session.get_cookie_value("psrf_qqopenid");
-  const auto refresh_token = qqmusic_session.get_cookie_value("psrf_qqrefresh_token");
-  const auto access_token = qqmusic_session.get_cookie_value("psrf_qqaccess_token");
-  const auto unionid = qqmusic_session.get_cookie_value("psrf_qqunionid");
-  const auto expired_at = qqmusic_session.get_cookie_value("psrf_access_token_expiresAt");
-  const auto login_type_text = qqmusic_session.get_cookie_value("login_type");
+  const auto openid = qqmusic_session->get_cookie_value("psrf_qqopenid");
+  const auto refresh_token = qqmusic_session->get_cookie_value("psrf_qqrefresh_token");
+  const auto access_token = qqmusic_session->get_cookie_value("psrf_qqaccess_token");
+  const auto unionid = qqmusic_session->get_cookie_value("psrf_qqunionid");
+  const auto expired_at = qqmusic_session->get_cookie_value("psrf_access_token_expiresAt");
+  const auto login_type_text = qqmusic_session->get_cookie_value("login_type");
 
   int login_type = 1;
   if (!login_type_text.empty()) {
@@ -779,7 +779,7 @@ RefreshResult refresh() {
         R"({{"openid":"{}","refresh_token":"{}","str_musicid":"{}","musickey":"{}","unionid":"{}","refresh_key":"","loginMode":2}})",
         json_escape(openid),
         json_escape(refresh_token),
-        json_escape(qqmusic_session.qq()),
+        json_escape(qqmusic_session->qq()),
         json_escape(musickey),
         json_escape(unionid)
       );
@@ -790,7 +790,7 @@ RefreshResult refresh() {
         json_escape(access_token),
         json_escape(refresh_token),
         parse_number(expired_at),
-        parse_number(qqmusic_session.qq()),
+        parse_number(qqmusic_session->qq()),
         json_escape(musickey)
       );
     } else {
@@ -800,8 +800,8 @@ RefreshResult refresh() {
         json_escape(access_token),
         json_escape(refresh_token),
         parse_number(expired_at),
-        json_escape(qqmusic_session.qq()),
-        parse_number(qqmusic_session.qq()),
+        json_escape(qqmusic_session->qq()),
+        parse_number(qqmusic_session->qq()),
         json_escape(musickey),
         json_escape(unionid)
       );
@@ -815,8 +815,8 @@ RefreshResult refresh() {
 
     if (auto resp = post_login_cgi(payload)) {
       if (resp->code == 0 && !resp->req_1.data.musickey.empty()) {
-        const auto new_cookie = build_credential_cookie(qqmusic_session.cookie(), resp->req_1.data);
-        qqmusic_session.set_cookie(new_cookie);
+        const auto new_cookie = build_credential_cookie(qqmusic_session->cookie(), resp->req_1.data);
+        qqmusic_session->set_cookie(new_cookie);
         return { true, 0, "刷新成功", new_cookie, json_int(resp->req_1.data.keyExpiresIn) };
       }
       path_a_code = resp->code;
@@ -830,14 +830,14 @@ RefreshResult refresh() {
   if (!musickey.empty()) {
     const std::string payload = std::format(
       R"({{"req_1":{{"module":"QQConnectLogin.LoginServer","method":"QQLogin","param":{{"musicid":"{}","musickey":"{}","expired_in":7776000}}}}}})",
-      json_escape(qqmusic_session.qq()),
+      json_escape(qqmusic_session->qq()),
       json_escape(musickey)
     );
 
     if (auto resp = post_login_cgi(payload)) {
       if (resp->code == 0 && !resp->req_1.data.musickey.empty()) {
-        const auto new_cookie = build_credential_cookie(qqmusic_session.cookie(), resp->req_1.data);
-        qqmusic_session.set_cookie(new_cookie);
+        const auto new_cookie = build_credential_cookie(qqmusic_session->cookie(), resp->req_1.data);
+        qqmusic_session->set_cookie(new_cookie);
         const auto expires_in = json_int(resp->req_1.data.keyExpiresIn);
         if (path_a_error.empty()) {
           return { true, 0, "刷新成功", new_cookie, expires_in };
@@ -872,21 +872,21 @@ RefreshResult refresh() {
  * @return true 表示已过期或未登录；网络异常时视为未过期
  */
 bool check_expired() {
-  if (qqmusic_session.cookie().empty() || qqmusic_session.qq().empty()) {
+  if (qqmusic_session->cookie().empty() || qqmusic_session->qq().empty()) {
     return true;
   }
 
-  auto musickey = qqmusic_session.get_cookie_value("qm_keyst");
+  auto musickey = qqmusic_session->get_cookie_value("qm_keyst");
   if (musickey.empty()) {
-    musickey = qqmusic_session.get_cookie_value("qqmusic_key");
+    musickey = qqmusic_session->get_cookie_value("qqmusic_key");
   }
   if (musickey.empty()) {
     return true;
   }
 
   const std::string g_tk = std::to_string(crypto::hash33(musickey, 5381));
-  const std::string &qq = qqmusic_session.qq();
-  const std::string &cookie = qqmusic_session.cookie();
+  const std::string &qq = qqmusic_session->qq();
+  const std::string &cookie = qqmusic_session->cookie();
   curl::HttpOptions options;
   options.params = {
     { "g_tk", g_tk },   { "format", "json" },   { "inCharset", "utf-8" }, { "outCharset", "utf-8" },

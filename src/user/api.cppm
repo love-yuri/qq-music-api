@@ -24,7 +24,7 @@ UserInfoResult get_user_info() {
       {"referer", "https://y.qq.com/n/ryqq_v2/profile"},
       {
         "cookie",
-        qqmusic_session.cookie(),
+        qqmusic_session->cookie(),
       },
     });
 

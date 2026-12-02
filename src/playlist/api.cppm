@@ -23,11 +23,11 @@ namespace qqmusic_api::playlist::detail {
 UserPlaylistsResult get_user_playlists(const int size = 11) {
   constexpr auto baseUrl = "https://c6.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss?r=1763983092962&_=1763983092962&cv=4747474&ct=24&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=1&uin={0}&g_tk_new_20200303=549478032&g_tk=549478032&hostuin={0}&sin=0&size={1}";
   const auto res = curl::get(
-    std::format(baseUrl, qqmusic_session.qq(), size),
+    std::format(baseUrl, qqmusic_session->qq(), size),
     {{"referer", "https://y.qq.com/"},
      {
        "cookie",
-       qqmusic_session.cookie(),
+       qqmusic_session->cookie(),
      }});
 
   return read_json<UserPlaylistsResult>(res.value());
@@ -38,7 +38,7 @@ UserPlaylistsResult get_user_playlists(const int size = 11) {
  * @param sign_json 签名 json
  */
 std::string playlist_api_base(const std::string_view sign_json) {
-  if (qqmusic_session.qq().empty() || qqmusic_session.cookie().empty()) {
+  if (qqmusic_session->qq().empty() || qqmusic_session->cookie().empty()) {
     throw std::runtime_error(std::format("{} 需要用户qq以及cookie!", __FUNCTION__));
   }
 
@@ -46,7 +46,7 @@ std::string playlist_api_base(const std::string_view sign_json) {
   const auto url = std::string(base_url) + crypto::get_sign(sign_json);
   const auto sign_data = crypto::get_encrypt(sign_json);
   const curl::KeyValueList headers = {
-    {"cookie", qqmusic_session.cookie()},
+    {"cookie", qqmusic_session->cookie()},
     {"accept", "application/octet-stream"},
     {"accept-language", "zh-CN,zh;q=0.9,en;q=0.8"},
     {"sec-ch-ua-mobile", "?0"},

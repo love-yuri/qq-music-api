@@ -20,7 +20,7 @@ namespace qqmusic_api::radio::detail {
  * @return 推荐歌曲及推荐理由，未登录时 req_1.code 为 1000
  */
 RadioGuessYouLikeResult get_guess_you_like(const bool first_play = true, const int num = 9) {
-  if (qqmusic_session.qq().empty() || qqmusic_session.cookie().empty()) {
+  if (qqmusic_session->qq().empty() || qqmusic_session->cookie().empty()) {
     throw std::runtime_error(std::format("{} 需要用户qq以及cookie!", __FUNCTION__));
   }
 

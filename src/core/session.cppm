@@ -168,4 +168,9 @@ std::int64_t AuthSession::expires_in() const {
   }
 }
 
-export AuthSession qqmusic_session = {};
+AuthSession* instance() {
+  static AuthSession auth_session;
+  return &auth_session;
+}
+
+export AuthSession* qqmusic_session = instance();

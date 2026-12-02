@@ -170,7 +170,7 @@ namespace qqmusic_api::song::detail {
  */
 std::string
 get_song_download_url(const std::string_view mid, const SongFileFormat &format = m4a_format) {
-  if (qqmusic_session.qq().empty() || qqmusic_session.cookie().empty()) {
+  if (qqmusic_session->qq().empty() || qqmusic_session->cookie().empty()) {
     throw std::runtime_error(std::format("{} 需要用户qq以及cookie!", __FUNCTION__));
   }
 
@@ -213,7 +213,7 @@ get_song_download_url(const std::string_view mid, const SongFileFormat &format =
   const auto url = std::string(base_url) + crypto::get_sign(sign_json);
   const auto sign_data = crypto::get_encrypt(sign_json);
   const curl::KeyValueList headers = {
-    { "cookie", qqmusic_session.cookie() },
+    { "cookie", qqmusic_session->cookie() },
   };
 
   return crypto::get_decrypt(curl::post(url, sign_data, headers).value());
