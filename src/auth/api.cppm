@@ -867,6 +867,12 @@ RefreshResult refresh() {
   };
 }
 
+/** 服务端登录态校验响应，glaze 反射要求结构体位于命名空间作用域。 */
+struct ProfileResp {
+  int code {};
+  int subcode {};
+};
+
 /**
  * 服务端校验登录态
  * @return true 表示已过期或未登录；网络异常时视为未过期
@@ -905,10 +911,6 @@ bool check_expired() {
     return false; // 网络异常无法判定，按未过期处理
   }
 
-  struct ProfileResp {
-    int code {};
-    int subcode {};
-  };
   const auto [code, subcode] = read_json<ProfileResp>(resp->body);
   return !(code == 0 && subcode == 0);
 }
