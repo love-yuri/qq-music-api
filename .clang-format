@@ -41,6 +41,9 @@ AllowShortFunctionsOnASingleLine: None
 # 允许短的if语句保持在同一行
 AllowShortIfStatementsOnASingleLine: true
 
+# 仅允许空的 lambda 保持在同一行
+AllowShortLambdasOnASingleLine: Empty
+
 # 允许短的循环保持在同一行
 AllowShortLoopsOnASingleLine: true
 
