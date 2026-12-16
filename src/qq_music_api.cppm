@@ -75,6 +75,15 @@ UserPlaylistsDetailResult get_user_playlists_detail(const std::uint64_t tid, con
 export namespace qqmusic_api::song {
 
 /**
+ * 按 mid 查询歌曲详情，无需登录。
+ * @param mid 歌曲 mid
+ * @return 歌曲信息，未找到或请求失败时为空
+ */
+std::optional<SonglistType> get_song_info(const std::string_view mid) {
+  return detail::get_song_info(mid);
+}
+
+/**
  * 获取歌曲的下载链接
  * @param mid 歌曲mid
  * @param format 目标格式，请确保歌曲有该音源

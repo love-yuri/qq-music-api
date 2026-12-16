@@ -147,6 +147,7 @@ qqmusic_api::auth::cancel();           // 关闭登录界面时停止轮询
 
 | 函数 | 说明 |
 |------|------|
+| `get_song_info(mid)` | 按 mid 查询歌曲详情，返回 `std::optional<SonglistType>`（无需登录） |
 | `get_song_download_url(mid, format = m4a_format)` | 获取歌曲下载链接（需 QQ + cookie） |
 | `get_song_lyrics(mid)` | 获取解码后的 LRC 歌词原文（无需登录，无歌词或请求失败时返回空字符串） |
 | `parse_lrc(lrc)` | 解析 LRC 原文，展开重复时间标签并按时间排序，返回 `LrcLine` 列表（原文不是合法 UTF-8 或含 NUL 时为空） |

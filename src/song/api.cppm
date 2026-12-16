@@ -163,6 +163,40 @@ std::optional<std::int64_t> parse_timestamp(const std::string_view tag) {
 namespace qqmusic_api::song::detail {
 
 /**
+ * 从单曲详情响应中读取歌曲信息。
+ * @param mid 歌曲 mid
+ * @return 与请求 mid 匹配的歌曲信息，请求或解析失败时为空
+ */
+std::optional<SonglistType> get_song_info(const std::string_view mid) {
+  if (mid.empty()) return std::nullopt;
+
+  constexpr auto comm = glz::obj { "ct", 24, "cv", 0, "format", "json" };
+  const auto param = glz::obj { "song_mid", mid };
+  const auto detail = glz::obj {
+    "module", "music.pf_song_detail_svr", "method", "get_song_detail_yqq", "param", param
+  };
+  const auto request = glz::write_json(glz::obj { "comm", comm, "req_1", detail });
+  if (!request) return std::nullopt;
+
+  const auto response = curl::get(
+    "https://u.y.qq.com/cgi-bin/musicu.fcg",
+    {
+      { "Referer", "https://y.qq.com/" },
+    },
+    {
+      { "data", *request },
+    }
+  );
+  if (!response) return std::nullopt;
+
+  // 按路径提取 track_info 时保持标准 JSON 解析，跳过歌曲结构之外的字段。
+  constexpr glz::opts kTrackOptions { .error_on_unknown_keys = false };
+  auto track = glz::get_as_json<SonglistType, "/req_1/data/track_info", kTrackOptions>(*response);
+  if (!track || track->mid != mid) return std::nullopt;
+  return std::move(*track);
+}
+
+/**
  * 获取歌曲的下载链接
  * @param mid 歌曲mid
  * @param format 目标格式，请确保歌曲有该音源
