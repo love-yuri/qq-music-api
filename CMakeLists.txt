@@ -34,10 +34,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 project(qq_music_api VERSION 1.0 LANGUAGES CXX)
 
 # packages
-find_package(CURL REQUIRED)
+find_package(CURL 7.68 REQUIRED)
+find_package(Threads REQUIRED)
 find_package(glaze CONFIG REQUIRED)
 
-file(GLOB_RECURSE CPP_MODULES
+file(GLOB_RECURSE CPP_MODULES CONFIGURE_DEPENDS
     ${PROJECT_SOURCE_DIR}/src/*.cppm
     ${PROJECT_SOURCE_DIR}/src/core/*.cppm
     ${PROJECT_SOURCE_DIR}/src/playlist/*.cppm
@@ -55,6 +56,7 @@ add_library(${PROJECT_NAME} STATIC)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(${PROJECT_NAME} PUBLIC
     CURL::libcurl
+    Threads::Threads
     glaze::glaze
 )
 

@@ -4,6 +4,9 @@ export module qq_music_api:daily_recommend_detail;
 
 import std;
 import :playlist_detail;
+import :async;
+import :session;
+import :playlist_result;
 import :radio_result;
 
 namespace qqmusic_api::radio::detail {
@@ -60,12 +63,8 @@ std::uint64_t daily_playlist_id(const RecommendFeed &feed) {
   return 0;
 }
 
-/**
- * 获取当前账户的「每日30首」。
- * @return 日推歌单 ID 和歌曲列表，失败时返回非零状态码
- */
-DailyRecommendResult get_daily_recommend() {
-  constexpr std::string_view kRequest = R"({
+constexpr int kDailySongCount = 30;
+constexpr std::string_view kRequest = R"({
     "comm": {"ct": 20, "cv": 2241, "platform": "wk_v17", "format": "json"},
     "req_1": {
       "module": "music.recommend.RecommendFeed",
@@ -73,19 +72,22 @@ DailyRecommendResult get_daily_recommend() {
       "param": {"direction": 0, "page": 1, "v_cache": [], "v_uniq": [], "s_num": 0}
     }
   })";
-  const auto response = playlist::detail::playlist_api_base(kRequest);
+
+/** 解析推荐流，保留服务端返回的错误码。 */
+DailyRecommendResult parse_feed(const std::string_view response) {
   const auto [code, req_1] = read_json<RecommendResponse, kSkipNullOptions>(response);
   if (const auto feed_code = code != 0 ? code : req_1.code; feed_code != 0) {
     return { .code = feed_code };
   }
 
   const auto playlist_id = daily_playlist_id(req_1.data);
-  if (playlist_id == 0) {
-    return {};
-  }
+  if (!playlist_id) return {};
+  return { .code = 0, .playlist_id = playlist_id };
+}
 
-  constexpr int kDailySongCount = 30;
-  auto playlist = playlist::detail::get_user_playlists_detail(playlist_id, 0, kDailySongCount);
+/** 从歌单详情生成每日推荐。 */
+DailyRecommendResult
+parse_playlist(const std::uint64_t playlist_id, playlist::UserPlaylistsDetailResult playlist) {
   const auto playlist_code = playlist.code != 0 ? playlist.code : playlist.req_1.code;
   if (playlist_code != 0) {
     return { .code = playlist_code };
@@ -95,6 +97,19 @@ DailyRecommendResult get_daily_recommend() {
     return {};
   }
   return { .code = 0, .playlist_id = playlist_id, .songs = std::move(songs) };
+}
+
+/** 两次请求使用同一份凭证，等待推荐流和歌单期间均不占用工作线程。 */
+Async<DailyRecommendResult> get_daily_recommend() {
+  auto session = qqmusic_session->credentials();
+  const auto response =
+    co_await playlist::detail::playlist_api_base(std::string(kRequest), session);
+  auto feed = parse_feed(response);
+  if (!feed.playlist_id) co_return feed;
+  auto playlist = co_await playlist::detail::get_user_playlists_detail(
+    feed.playlist_id, 0, kDailySongCount, std::move(session)
+  );
+  co_return parse_playlist(feed.playlist_id, std::move(playlist));
 }
 
 } // namespace qqmusic_api::radio::detail

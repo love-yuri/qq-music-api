@@ -6,6 +6,7 @@ export module qq_music_api:album_detail;
 
 import std;
 import :curl;
+import :async;
 
 namespace qqmusic_api::album::detail {
 
@@ -26,10 +27,14 @@ std::string get_album_cover_url(int size, const std::string_view album_mid) {
  * @param album_mid 专辑 mid
  * @return 图片完整二进制数据
  */
-std::string get_album_cover(int size, const std::string_view album_mid) {
+Async<std::string> get_album_cover(const int size, std::string album_mid) {
   const auto url = get_album_cover_url(size, album_mid);
-  const auto data = curl::get(url, { { "Referer", "https://y.qq.com/" } });
-  return std::move(data.value());
+  // 封面预留一帧的取消时间，避免快速滚动时反复建连。
+  curl::HttpOptions options;
+  options.delay = std::chrono::milliseconds(16);
+  auto response =
+    co_await curl::get(url, { { "Referer", "https://y.qq.com/" } }, std::move(options));
+  co_return std::move(response.body);
 }
 
 } // namespace qqmusic_api::album::detail

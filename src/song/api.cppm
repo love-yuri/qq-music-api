@@ -8,6 +8,7 @@ export module qq_music_api:song_detail;
 import std;
 import :log;
 import :curl;
+import :async;
 import :session;
 import :detail;
 import :crypto;
@@ -169,8 +170,8 @@ namespace qqmusic_api::song::detail {
  * @param mid 歌曲 mid
  * @return 与请求 mid 匹配的歌曲信息，请求或解析失败时为空
  */
-std::optional<SonglistType> get_song_info(const std::string_view mid) {
-  if (mid.empty()) return std::nullopt;
+Async<std::optional<SonglistType>> get_song_info(std::string mid) {
+  if (mid.empty()) co_return std::nullopt;
 
   constexpr auto comm = glz::obj { "ct", 24, "cv", 0, "format", "json" };
   const auto param = glz::obj { "song_mid", mid };
@@ -178,35 +179,34 @@ std::optional<SonglistType> get_song_info(const std::string_view mid) {
     "module", "music.pf_song_detail_svr", "method", "get_song_detail_yqq", "param", param
   };
   const auto request = glz::write_json(glz::obj { "comm", comm, "req_1", detail });
-  if (!request) return std::nullopt;
+  if (!request) co_return std::nullopt;
 
-  const auto response = curl::get(
+  curl::HttpOptions options;
+  options.params = { { "data", *request } };
+  const auto response = co_await curl::get(
     "https://u.y.qq.com/cgi-bin/musicu.fcg",
-    {
-      { "Referer", "https://y.qq.com/" },
-    },
-    {
-      { "data", *request },
-    }
+    { { "Referer", "https://y.qq.com/" } },
+    std::move(options)
   );
-  if (!response) return std::nullopt;
+  if (!response) co_return std::nullopt;
 
   // 按路径提取 track_info 时保持标准 JSON 解析，跳过歌曲结构之外的字段。
   constexpr glz::opts kTrackOptions { .error_on_unknown_keys = false };
-  auto track = glz::get_as_json<SonglistType, "/req_1/data/track_info", kTrackOptions>(*response);
-  if (!track || track->mid != mid) return std::nullopt;
-  return std::move(*track);
+  auto track =
+    glz::get_as_json<SonglistType, "/req_1/data/track_info", kTrackOptions>(response.body);
+  if (!track || track->mid != mid) co_return std::nullopt;
+  co_return std::move(*track);
 }
 
 /**
  * 获取歌曲的下载链接
  * @param mid 歌曲mid
- * @param format 目标格式，请确保歌曲有该音源
- * @return 原始响应字符串
+ * @param filename 对应音源格式的文件名
+ * @return 完整下载地址
  */
-std::string
-get_song_download_url(const std::string_view mid, const SongFileFormat &format = m4a_format) {
-  if (qqmusic_session->qq().empty() || qqmusic_session->cookie().empty()) {
+Async<std::string> resolve_song_download_url(std::string mid, std::string filename) {
+  const auto session = qqmusic_session->credentials();
+  if (session.qq.empty() || session.cookie.empty()) {
     throw std::runtime_error(std::format("{} 需要用户qq以及cookie!", __FUNCTION__));
   }
 
@@ -244,82 +244,48 @@ get_song_download_url(const std::string_view mid, const SongFileFormat &format =
     }}
   )";
 
-  const auto filename = std::format("{}{}.{}", format.s, mid, format.e);
   const auto sign_json = std::format(sign_data_json, filename, mid);
   const auto url = std::string(base_url) + crypto::get_sign(sign_json);
   const auto sign_data = crypto::get_encrypt(sign_json);
   const curl::KeyValueList headers = {
-    { "cookie", qqmusic_session->cookie() },
+    { "cookie", session.cookie },
   };
 
-  return crypto::get_decrypt(curl::post(url, sign_data, headers).value());
-}
-
-/**
- * 获取歌曲可直接下载的完整 URL
- * @param mid 歌曲 mid
- * @param format 目标文件格式
- * @return 完整下载 URL，失败时返回空字符串
- */
-std::string
-resolve_song_download_url(const std::string_view mid, const SongFileFormat &format = m4a_format) {
-  const auto res = get_song_download_url(mid, format);
+  const auto response = co_await curl::post(url, sign_data, headers, { .follow_redirects = false });
+  if (!response) co_return std::string {};
+  const auto res = crypto::get_decrypt(response.body);
   if (
     const auto [sip, midurlinfo] = read_json<SongDownloadUrlResult>(res).req_1.data;
-    !sip.empty() && !midurlinfo.empty()
+    !sip.empty() && !midurlinfo.empty() && !midurlinfo.front().purl.empty()
   ) {
-    return sip.front() + midurlinfo.front().purl;
+    co_return sip.front() + midurlinfo.front().purl;
   }
 
-  error("无法找到url，请检查format格式是否正确!");
-  return {};
+  co_return std::string {};
 }
 
-/**
- * 下载已解析的歌曲 URL 到指定文件
- * @param url 歌曲下载 URL
- * @param path 输出文件路径
- * @return 下载成功时返回 true，否则返回 false
- */
-bool download_song_file(const std::string_view url, const std::filesystem::path &path) {
-  if (url.empty() || path.empty()) {
-    return false;
-  }
-
-  return curl::download_to_file(url, path);
-}
-
-/**
- * 请求 QQ 音乐歌词并解码返回的 LRC 原文。
- * @param mid 歌曲 mid
- * @return 解码后的 LRC，未找到歌词或请求失败时返回空字符串
- */
-std::string get_song_lyrics(const std::string_view mid) {
-  if (mid.empty()) {
-    return {};
-  }
-
-  const auto response = curl::get(
-    "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
-    {
-      { "Referer", "https://y.qq.com/" },
-    },
-    {
-      { "songmid", mid },
-      { "format", "json" },
-      { "platform", "yqq.json" },
-      { "nobase64", "0" },
-    }
-  );
-  if (!response) {
-    return {};
-  }
-
-  const auto data = read_with_options<LyricResponse>(*response);
-  if (!data || data->retcode != 0) {
-    return {};
-  }
+/** 解码 QQ 音乐响应中的 LRC 原文。 */
+std::string decode_lyrics(const std::string_view response) {
+  const auto data = read_with_options<LyricResponse>(response);
+  if (!data || data->retcode != 0) return {};
   return decode_base64(data->lyric);
+}
+
+/** 异步请求并解码歌词。
+ * @param mid 歌曲标识
+ */
+Async<std::string> get_song_lyrics(std::string mid) {
+  if (mid.empty()) co_return std::string {};
+  curl::HttpOptions options;
+  options.params = {
+    { "songmid", mid }, { "format", "json" }, { "platform", "yqq.json" }, { "nobase64", "0" }
+  };
+  const auto response = co_await curl::get(
+    "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
+    { { "Referer", "https://y.qq.com/" } },
+    std::move(options)
+  );
+  co_return response ? decode_lyrics(response.body) : std::string {};
 }
 
 /**

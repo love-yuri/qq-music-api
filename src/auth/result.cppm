@@ -18,6 +18,7 @@ enum class QrState {
   Done,      // 登录成功
   Expired,   // 二维码已过期
   Refused,   // 用户拒绝登录
+  Cancelled, // 主动取消
   Failed,    // 流程失败（网络/服务端错误）
 };
 
@@ -26,8 +27,9 @@ enum class QrState {
  */
 struct LoginResult {
   bool success{};                  // 是否成功启动登录
-  std::vector<std::uint8_t> image; // 二维码 PNG 原始字节
+  std::string image;               // 二维码 PNG 原始字节
   std::string message;             // 失败原因
+  std::string qrsig;               // 仅用于本次轮询的二维码签名
 };
 
 /**
@@ -37,12 +39,12 @@ struct QrStatus {
   QrState state{QrState::Waiting}; // 当前状态
   std::string message;             // 状态描述/失败原因
   bool has_credential{};           // state==Done 时凭证是否有效
-  std::string cookie;              // 登录成功的完整 cookie（已同步到 qqmusic_session）
+  std::string cookie;              // 登录成功的完整 cookie（由调用方应用）
   std::string qq;                  // 登录成功的 qq 号
 };
 
 /**
- * 状态变化回调：在内部轮询线程触发，UI 需自行切换到主线程
+ * 状态变化回调：在网络事件循环中触发，UI 需自行切换到主线程
  */
 using QrStatusCallback = std::function<void(const QrStatus &)>;
 
@@ -53,7 +55,7 @@ struct RefreshResult {
   bool success{};           // 是否刷新成功
   int code{};               // 服务端 code（0 成功）
   std::string message;      // 结果描述/错误信息
-  std::string cookie;       // 刷新后的完整 cookie（已同步到 qqmusic_session）
+  std::string cookie;       // 刷新后的完整 cookie（由调用方应用）
   std::int64_t expires_in{}; // 刷新后 musickey 剩余有效秒数（服务端下发）
 };
 

@@ -9,6 +9,7 @@ import std;
 import :session;
 import :crypto;
 import :curl;
+import :async;
 import :auth_result;
 
 namespace qqmusic_api::auth::detail {
@@ -271,21 +272,26 @@ std::string login_error_message(const int code) {
  * 发送登录类 CGI（明文 JSON POST 到 musicu.fcg）
  * 外层 code 非 0 视为全局失败，否则取 req_1 内层 code
  */
-std::expected<LoginResp, std::string> post_login_cgi(const std::string_view payload) {
+Async<std::expected<LoginResp, std::string>>
+post_login_cgi(std::string payload, std::stop_token stop = {}) {
   const curl::KeyValueList headers = {
     { "user-agent", kUserAgent },
+    { "Content-Type", "application/json" },
     { "referer", kYReferer },
   };
-  const auto raw = curl::post_json(kMusicCGI, payload, headers);
-  if (!raw) {
-    return std::unexpected("网络请求失败");
+  curl::HttpOptions options;
+  options.follow_redirects = false;
+  options.stop = stop;
+  const auto raw = co_await curl::post(kMusicCGI, std::move(payload), headers, std::move(options));
+  if (!raw || raw.status >= 300) {
+    co_return std::unexpected("网络请求失败");
   }
 
-  auto parsed = read_json<LoginResp, kSkipNullOptions>(*raw);
+  auto parsed = read_json<LoginResp, kSkipNullOptions>(raw.body);
   if (parsed.code == 0 && parsed.req_1.code != 0) {
     parsed.code = parsed.req_1.code;
   }
-  return parsed;
+  co_return parsed;
 }
 
 // ---------- 凭证 → cookie ----------
@@ -332,68 +338,6 @@ std::string build_credential_cookie(
 }
 
 // ---------- 扫码登录 ----------
-
-struct QrSession {
-  QrState state { QrState::Waiting };
-  std::string message;
-  bool has_credential { false };
-  std::string cookie;
-  std::string qq;
-};
-
-std::mutex g_session_mutex;
-std::optional<std::jthread> g_poll_thread;
-QrSession g_session;
-QrStatusCallback g_on_update; // 状态变化回调，由 login() 注入
-
-/**
- * 停止轮询线程并等待其退出（jthread 析构自动 request_stop + join）
- */
-void cancel_impl() {
-  g_poll_thread.reset();
-}
-
-/**
- * 应用状态变更；仅当 (state, message) 实际变化时，在锁外触发回调
- * 回调运行在轮询线程上，UI 需自行切换到主线程
- */
-void update_session(const std::function<void(QrSession &)> &mutator) {
-  QrStatusCallback callback;
-  std::optional<QrStatus> status;
-  {
-    std::lock_guard lock(g_session_mutex);
-    const auto prev_state = g_session.state;
-    const auto prev_message = g_session.message;
-    mutator(g_session);
-    if (g_session.state != prev_state || g_session.message != prev_message) {
-      status = QrStatus {
-        .state = g_session.state,
-        .message = g_session.message,
-        .has_credential = g_session.has_credential,
-        .cookie = g_session.cookie,
-        .qq = g_session.qq,
-      };
-      callback = g_on_update;
-    }
-  }
-  if (callback && status) {
-    callback(*status);
-  }
-}
-
-/**
- * 可中断休眠：stop 请求时提前返回 false
- */
-bool sleep_interruptible(const std::chrono::milliseconds duration, const std::stop_token &stop) {
-  const auto deadline = std::chrono::steady_clock::now() + duration;
-  while (!stop.stop_requested()) {
-    if (std::chrono::steady_clock::now() >= deadline) {
-      return true;
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-  }
-  return false;
-}
 
 struct QrCallback {
   int code {};
@@ -455,14 +399,17 @@ std::optional<QrCallback> parse_qr_callback(const std::string_view body) {
 
 /**
  * 扫码成功后完成鉴权链：check_sig → authorize → QQLogin 换凭证
- * 成功时凭证已写入 qqmusic_session（不落盘）
+ * @param uin 扫码用户标识
+ * @param sigx 登录跳转签名
+ * @param stop 取消标记
  */
-std::expected<void, std::string>
-complete_qr_login(const std::string &uin, const std::string &sigx) {
+Async<std::expected<std::string, std::string>>
+complete_qr_login(std::string uin, std::string sigx, std::stop_token stop) {
   // 1. check_sig 换 p_skey
   const std::string check_sig_url = "https://ssl.ptlogin2.graph.qq.com/check_sig";
   const std::string login_jump = "https://graph.qq.com/oauth2.0/login_jump";
   curl::HttpOptions check_options;
+  check_options.stop = stop;
   check_options.follow_redirects = false;
   check_options.params = {
     { "uin", uin },       { "pttype", "1" },        { "service", "ptqrlogin" },
@@ -476,13 +423,13 @@ complete_qr_login(const std::string &uin, const std::string &sigx) {
     { "referer", kPtLoginReferer },
     { "user-agent", kUserAgent },
   };
-  auto check_resp = curl::get_ex(check_sig_url, pt_headers, check_options);
+  auto check_resp = co_await curl::get(check_sig_url, pt_headers, check_options);
   if (!check_resp) {
-    return std::unexpected("check_sig 请求失败");
+    co_return std::unexpected("check_sig 请求失败");
   }
-  const auto p_skey = cookie_pair_value(check_resp->set_cookies, "p_skey");
+  const auto p_skey = cookie_pair_value(check_resp.set_cookies, "p_skey");
   if (p_skey.empty()) {
-    return std::unexpected("获取 p_skey 失败");
+    co_return std::unexpected("获取 p_skey 失败");
   }
 
   // 2. authorize 换 code
@@ -507,17 +454,18 @@ complete_qr_login(const std::string &uin, const std::string &sigx) {
     { "ui", ui },
   };
   curl::HttpOptions authorize_options;
+  authorize_options.stop = stop;
   authorize_options.follow_redirects = false;
-  authorize_options.cookies = check_resp->set_cookies;
-  auto authorize_resp = curl::post_form_ex(
+  authorize_options.cookies = check_resp.set_cookies;
+  auto authorize_resp = co_await curl::post_form(
     "https://graph.qq.com/oauth2.0/authorize", authorize_form, pt_headers, authorize_options
   );
   if (!authorize_resp) {
-    return std::unexpected("authorize 请求失败");
+    co_return std::unexpected("authorize 请求失败");
   }
-  const auto code = extract_query_param(authorize_resp->redirect_url, "code");
+  const auto code = extract_query_param(authorize_resp.redirect_url, "code");
   if (code.empty()) {
-    return std::unexpected("获取授权 code 失败");
+    co_return std::unexpected("获取授权 code 失败");
   }
 
   // 3. QQLogin 换完整凭证
@@ -525,27 +473,32 @@ complete_qr_login(const std::string &uin, const std::string &sigx) {
     R"({{"req_1":{{"module":"QQConnectLogin.LoginServer","method":"QQLogin","param":{{"code":"{}"}},"comm":{{"tmeLoginType":2}}}}}})",
     json_escape(code)
   );
-  auto cgi_resp = post_login_cgi(payload);
+  auto cgi_resp = co_await post_login_cgi(payload, stop);
   if (!cgi_resp) {
-    return std::unexpected(cgi_resp.error());
+    co_return std::unexpected(cgi_resp.error());
   }
   if (cgi_resp->code != 0) {
-    return std::unexpected(login_error_message(cgi_resp->code));
+    co_return std::unexpected(login_error_message(cgi_resp->code));
   }
   const auto &data = cgi_resp->req_1.data;
   if (data.musickey.empty()) {
-    return std::unexpected("凭证缺少 musickey");
+    co_return std::unexpected("凭证缺少 musickey");
   }
 
-  // 4. 写入认证会话（仅内存，落盘交给调用方）
-  qqmusic_session->set_cookie(build_credential_cookie(qqmusic_session->cookie(), data, p_skey));
-  return {};
+  // 新账号不继承上一个账号的 Cookie，交由调用方确认本次登录仍有效。
+  co_return build_credential_cookie({}, data, p_skey);
 }
 
-/**
- * 二维码状态轮询线程：等待扫描 → 确认 → 完成鉴权
+/** 由事件循环定时轮询，关闭面板后中止排队和传输。
+ * @param qrsig 二维码签名
+ * @param on_update 扫码状态变化通知
+ * @param stop 取消标记
  */
-void poll_qr_loop(const std::string &qrsig, const std::stop_token &stop) {
+Async<QrStatus>
+wait_for_login(std::string qrsig, QrStatusCallback on_update, std::stop_token stop) {
+  if (qrsig.empty()) co_return QrStatus { QrState::Failed, "缺少二维码签名" };
+  auto previous = QrState::Waiting;
+  bool first = true;
   // ptqrtoken 的 hash33 种子为 0（5381 仅用于 g_tk），实测种子错误会返回 403
   const std::string ptqrtoken = std::to_string(crypto::hash33(qrsig));
   const auto deadline = std::chrono::steady_clock::now() + kQrTimeout;
@@ -557,6 +510,9 @@ void poll_qr_loop(const std::string &qrsig, const std::stop_token &stop) {
   while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
     const std::string action = std::format("0-0-{}", now_millis());
     curl::HttpOptions options;
+    options.stop = stop;
+    if (!first) options.delay = kQrPollInterval;
+    first = false;
     options.timeout_seconds = 10; // 轮询请求快速失败，避免单次挂起拖慢状态更新
     options.cookies = { std::format("qrsig={}", qrsig) };
     options.params = {
@@ -578,103 +534,51 @@ void poll_qr_loop(const std::string &qrsig, const std::stop_token &stop) {
       { "has_onekey", "1" },
     };
 
-    // 网络抖动与未知状态码都保持轮询，由超时兜底
-    if (auto resp = curl::get_ex("https://ssl.ptlogin2.qq.com/ptqrlogin", headers, options)) {
-      if (const auto callback = parse_qr_callback(resp->body)) {
-        switch (callback->code) {
-          case 66: // 实测 66 = 二维码未失效（等待扫描）
-            update_session([](QrSession &session) {
-              session.state = QrState::Waiting;
-              session.message = "等待扫描";
-            });
-            break;
-          case 67:
-            update_session([](QrSession &session) {
-              session.state = QrState::Scanned;
-              session.message = "已扫描，请在手机上确认";
-            });
-            break;
-          case 65:
-            update_session([](QrSession &session) {
-              session.state = QrState::Expired;
-              session.message = "二维码已过期";
-            });
-            return;
-          case 68:
-            update_session([](QrSession &session) {
-              session.state = QrState::Refused;
-              session.message = "已拒绝登录";
-            });
-            return;
-          case 0:
-          case 405: {
-            const auto uin = extract_query_param(callback->redirect, "uin");
-            const auto sigx = extract_query_param(callback->redirect, "ptsigx");
-            if (uin.empty() || sigx.empty()) {
-              update_session([](QrSession &session) {
-                session.state = QrState::Failed;
-                session.message = "登录响应缺少跳转参数";
-              });
-              return;
-            }
-
-            if (const auto done = complete_qr_login(uin, sigx)) {
-              update_session([&](QrSession &session) {
-                session.state = QrState::Done;
-                session.message = "登录成功";
-                session.has_credential = true;
-                session.cookie = qqmusic_session->cookie();
-                session.qq = qqmusic_session->qq();
-              });
-            } else {
-              const auto message = done.error();
-              update_session([&](QrSession &session) {
-                session.state = QrState::Failed;
-                session.message = message;
-              });
-            }
-            return;
-          }
-          default: break; // 等待扫描等未列出的状态，继续轮询
+    const auto response =
+      co_await curl::get("https://ssl.ptlogin2.qq.com/ptqrlogin", headers, std::move(options));
+    if (stop.stop_requested()) break;
+    if (!response) continue;
+    const auto callback = parse_qr_callback(response.body);
+    if (!callback) continue;
+    switch (callback->code) {
+      case 66:
+      case 67: {
+        const auto state = callback->code == 67 ? QrState::Scanned : QrState::Waiting;
+        if (state != previous && on_update) {
+          on_update(
+            QrStatus { state, state == QrState::Scanned ? "已扫描，请在手机上确认" : "等待扫描" }
+          );
         }
+        previous = state;
+        break;
       }
-    }
-
-    if (!sleep_interruptible(kQrPollInterval, stop)) {
-      return;
+      case 65: co_return QrStatus { QrState::Expired, "二维码已过期" };
+      case 68: co_return QrStatus { QrState::Refused, "已拒绝登录" };
+      case 0:
+      case 405: {
+        const auto uin = extract_query_param(callback->redirect, "uin");
+        const auto sigx = extract_query_param(callback->redirect, "ptsigx");
+        if (uin.empty() || sigx.empty())
+          co_return QrStatus { QrState::Failed, "登录响应缺少跳转参数" };
+        auto credential = co_await complete_qr_login(uin, sigx, stop);
+        if (stop.stop_requested()) co_return QrStatus { QrState::Cancelled, "已取消登录" };
+        if (!credential) co_return QrStatus { QrState::Failed, credential.error() };
+        co_return QrStatus { QrState::Done, "登录成功", true, std::move(*credential), uin };
+      }
+      default: break;
     }
   }
-
-  if (!stop.stop_requested()) {
-    update_session([](QrSession &session) {
-      session.state = QrState::Expired;
-      session.message = "二维码已过期";
-    });
-  }
+  if (stop.stop_requested()) co_return QrStatus { QrState::Cancelled, "已取消登录" };
+  co_return QrStatus { QrState::Expired, "二维码已过期" };
 }
 
-} // namespace qqmusic_api::auth::detail
-
-namespace qqmusic_api::auth::detail {
-
-/**
- * 发起扫码登录：获取 QQ 登录二维码并启动内部轮询线程
- * 每次状态变化都会调用 on_update（在轮询线程触发，UI 需自行切换到主线程）
- * 无需已有登录态；重复调用会取消上一次登录
- * @param on_update 状态变化回调，Done 时携带完整凭证（cookie 已同步到 qqmusic_session）
- * @return PNG 二维码字节，失败时 success=false 且 message 说明原因
+/** 获取一次扫码登录的二维码。
+ * @param stop 取消标记
  */
-LoginResult login(QrStatusCallback on_update) {
-  cancel_impl();
-
-  {
-    std::lock_guard lock(g_session_mutex);
-    g_session = {};
-    g_on_update = std::move(on_update);
-  }
-
+Async<LoginResult> login(std::stop_token stop) {
   const std::string t = random_fraction();
   curl::HttpOptions options;
+  options.stop = stop;
   options.follow_redirects = false;
   options.params = {
     { "appid", "716027609" },
@@ -692,46 +596,35 @@ LoginResult login(QrStatusCallback on_update) {
     { "user-agent", kUserAgent },
   };
 
-  auto resp = curl::get_ex("https://ssl.ptlogin2.qq.com/ptqrshow", headers, options);
+  auto resp = co_await curl::get("https://ssl.ptlogin2.qq.com/ptqrshow", headers, options);
   if (!resp) {
-    return { false, {}, "获取二维码失败：网络错误" };
+    co_return LoginResult { false, {}, "获取二维码失败：网络错误" };
   }
-  if (resp->body.size() < 8 || resp->body.compare(0, 4, "\x89PNG") != 0) {
-    return { false, {}, "获取二维码失败：响应不是 PNG" };
+  if (resp.body.size() < 8 || resp.body.compare(0, 4, "\x89PNG") != 0) {
+    co_return LoginResult { false, {}, "获取二维码失败：响应不是 PNG" };
   }
-  const auto qrsig = cookie_pair_value(resp->set_cookies, "qrsig");
+  const auto qrsig = cookie_pair_value(resp.set_cookies, "qrsig");
   if (qrsig.empty()) {
-    return { false, {}, "获取二维码失败：缺少 qrsig" };
+    co_return LoginResult { false, {}, "获取二维码失败：缺少 qrsig" };
   }
 
-  g_poll_thread.emplace([qrsig](const std::stop_token &stop) { poll_qr_loop(qrsig, stop); });
-
-  return {
-    true,
-    std::vector<std::uint8_t>(resp->body.begin(), resp->body.end()),
-    {},
-  };
-}
-
-/**
- * 停止轮询并等待线程退出（关闭登录界面时调用）
- */
-void cancel() {
-  cancel_impl();
+  co_return LoginResult { true, std::move(resp.body), {}, qrsig };
 }
 
 /**
  * 凭证续期：优先用 psrf_* 完整字段刷新，失败则降级为 musickey 续期
- * 成功后新 cookie 已同步到 qqmusic_session
+ * 返回新凭证，由调用方确认登录态后应用
  */
-RefreshResult refresh() {
+Async<RefreshResult> refresh() {
+  AuthSession session;
+  session.set_cookie(qqmusic_session->cookie());
   using detail::build_credential_cookie;
   using detail::json_escape;
   using detail::login_error_message;
   using detail::post_login_cgi;
 
-  if (!qqmusic_session->has_login()) {
-    return {
+  if (!session.has_login()) {
+    co_return RefreshResult {
       false,
       -1,
       "未登录",
@@ -739,17 +632,17 @@ RefreshResult refresh() {
     };
   }
 
-  auto musickey = qqmusic_session->get_cookie_value("qm_keyst");
+  auto musickey = session.get_cookie_value("qm_keyst");
   if (musickey.empty()) {
-    musickey = qqmusic_session->get_cookie_value("qqmusic_key");
+    musickey = session.get_cookie_value("qqmusic_key");
   }
 
-  const auto openid = qqmusic_session->get_cookie_value("psrf_qqopenid");
-  const auto refresh_token = qqmusic_session->get_cookie_value("psrf_qqrefresh_token");
-  const auto access_token = qqmusic_session->get_cookie_value("psrf_qqaccess_token");
-  const auto unionid = qqmusic_session->get_cookie_value("psrf_qqunionid");
-  const auto expired_at = qqmusic_session->get_cookie_value("psrf_access_token_expiresAt");
-  const auto login_type_text = qqmusic_session->get_cookie_value("login_type");
+  const auto openid = session.get_cookie_value("psrf_qqopenid");
+  const auto refresh_token = session.get_cookie_value("psrf_qqrefresh_token");
+  const auto access_token = session.get_cookie_value("psrf_qqaccess_token");
+  const auto unionid = session.get_cookie_value("psrf_qqunionid");
+  const auto expired_at = session.get_cookie_value("psrf_access_token_expiresAt");
+  const auto login_type_text = session.get_cookie_value("login_type");
 
   int login_type = 1;
   if (!login_type_text.empty()) {
@@ -779,7 +672,7 @@ RefreshResult refresh() {
         R"({{"openid":"{}","refresh_token":"{}","str_musicid":"{}","musickey":"{}","unionid":"{}","refresh_key":"","loginMode":2}})",
         json_escape(openid),
         json_escape(refresh_token),
-        json_escape(qqmusic_session->qq()),
+        json_escape(session.qq()),
         json_escape(musickey),
         json_escape(unionid)
       );
@@ -790,7 +683,7 @@ RefreshResult refresh() {
         json_escape(access_token),
         json_escape(refresh_token),
         parse_number(expired_at),
-        parse_number(qqmusic_session->qq()),
+        parse_number(session.qq()),
         json_escape(musickey)
       );
     } else {
@@ -800,8 +693,8 @@ RefreshResult refresh() {
         json_escape(access_token),
         json_escape(refresh_token),
         parse_number(expired_at),
-        json_escape(qqmusic_session->qq()),
-        parse_number(qqmusic_session->qq()),
+        json_escape(session.qq()),
+        parse_number(session.qq()),
         json_escape(musickey),
         json_escape(unionid)
       );
@@ -813,11 +706,13 @@ RefreshResult refresh() {
       param
     );
 
-    if (auto resp = post_login_cgi(payload)) {
+    if (auto resp = co_await post_login_cgi(payload)) {
       if (resp->code == 0 && !resp->req_1.data.musickey.empty()) {
-        const auto new_cookie = build_credential_cookie(qqmusic_session->cookie(), resp->req_1.data);
-        qqmusic_session->set_cookie(new_cookie);
-        return { true, 0, "刷新成功", new_cookie, json_int(resp->req_1.data.keyExpiresIn) };
+        const auto new_cookie = build_credential_cookie(session.cookie(), resp->req_1.data);
+
+        co_return RefreshResult {
+          true, 0, "刷新成功", new_cookie, json_int(resp->req_1.data.keyExpiresIn)
+        };
       }
       path_a_code = resp->code;
       path_a_error = login_error_message(resp->code);
@@ -830,19 +725,21 @@ RefreshResult refresh() {
   if (!musickey.empty()) {
     const std::string payload = std::format(
       R"({{"req_1":{{"module":"QQConnectLogin.LoginServer","method":"QQLogin","param":{{"musicid":"{}","musickey":"{}","expired_in":7776000}}}}}})",
-      json_escape(qqmusic_session->qq()),
+      json_escape(session.qq()),
       json_escape(musickey)
     );
 
-    if (auto resp = post_login_cgi(payload)) {
+    if (auto resp = co_await post_login_cgi(payload)) {
       if (resp->code == 0 && !resp->req_1.data.musickey.empty()) {
-        const auto new_cookie = build_credential_cookie(qqmusic_session->cookie(), resp->req_1.data);
-        qqmusic_session->set_cookie(new_cookie);
+        const auto new_cookie = build_credential_cookie(session.cookie(), resp->req_1.data);
+
         const auto expires_in = json_int(resp->req_1.data.keyExpiresIn);
         if (path_a_error.empty()) {
-          return { true, 0, "刷新成功", new_cookie, expires_in };
+          co_return RefreshResult { true, 0, "刷新成功", new_cookie, expires_in };
         }
-        return { true, 0, "续期成功（完整刷新失败，已降级）", new_cookie, expires_in };
+        co_return RefreshResult {
+          true, 0, "续期成功（完整刷新失败，已降级）", new_cookie, expires_in
+        };
       }
       const auto message =
         path_a_error.empty() ?
@@ -850,16 +747,16 @@ RefreshResult refresh() {
           std::format(
             "完整刷新失败：{}；续期失败：{}", path_a_error, login_error_message(resp->code)
           );
-      return { false, resp->code, message, {} };
+      co_return RefreshResult { false, resp->code, message, {} };
     }
 
     const auto message = path_a_error.empty() ?
                            std::string("网络请求失败") :
                            std::format("完整刷新失败：{}；续期网络请求失败", path_a_error);
-    return { false, path_a_code, message, {} };
+    co_return RefreshResult { false, path_a_code, message, {} };
   }
 
-  return {
+  co_return RefreshResult {
     false,
     path_a_code,
     path_a_error.empty() ? std::string("缺少可刷新的凭证字段") : path_a_error,
@@ -877,22 +774,24 @@ struct ProfileResp {
  * 服务端校验登录态
  * @return true 表示已过期或未登录；网络异常时视为未过期
  */
-bool check_expired() {
-  if (qqmusic_session->cookie().empty() || qqmusic_session->qq().empty()) {
-    return true;
+Async<bool> check_expired() {
+  AuthSession session;
+  session.set_cookie(qqmusic_session->cookie());
+  if (session.cookie().empty() || session.qq().empty()) {
+    co_return true;
   }
 
-  auto musickey = qqmusic_session->get_cookie_value("qm_keyst");
+  auto musickey = session.get_cookie_value("qm_keyst");
   if (musickey.empty()) {
-    musickey = qqmusic_session->get_cookie_value("qqmusic_key");
+    musickey = session.get_cookie_value("qqmusic_key");
   }
   if (musickey.empty()) {
-    return true;
+    co_return true;
   }
 
   const std::string g_tk = std::to_string(crypto::hash33(musickey, 5381));
-  const std::string &qq = qqmusic_session->qq();
-  const std::string &cookie = qqmusic_session->cookie();
+  const auto qq = session.qq();
+  const auto cookie = session.cookie();
   curl::HttpOptions options;
   options.params = {
     { "g_tk", g_tk },   { "format", "json" },   { "inCharset", "utf-8" }, { "outCharset", "utf-8" },
@@ -905,14 +804,15 @@ bool check_expired() {
     { "user-agent", kUserAgent },
   };
 
-  const auto resp =
-    curl::get_ex("https://c6.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg", headers, options);
+  const auto resp = co_await curl::get(
+    "https://c6.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg", headers, options
+  );
   if (!resp) {
-    return false; // 网络异常无法判定，按未过期处理
+    co_return false; // 网络异常无法判定，按未过期处理
   }
 
-  const auto [code, subcode] = read_json<ProfileResp>(resp->body);
-  return !(code == 0 && subcode == 0);
+  const auto [code, subcode] = read_json<ProfileResp>(resp.body);
+  co_return !(code == 0 && subcode == 0);
 }
 
 } // namespace qqmusic_api::auth::detail

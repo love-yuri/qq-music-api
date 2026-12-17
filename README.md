@@ -8,7 +8,7 @@
 
 - CMake >= 3.29 + Ninja
 - C++23 编译器（MSVC / GCC >= 15 / Clang >= 19）
-- libcurl、[glaze](https://github.com/stephenberry/glaze)
+- libcurl >= 7.68、[glaze](https://github.com/stephenberry/glaze)
 
 ### 构建
 
@@ -27,93 +27,76 @@ target_link_libraries(${PROJECT_NAME} qq_music_api)
 
 签名和加解密都编译在库里，运行时不需要额外文件。`qq_music_api_copy_scripts` 已废弃为空实现，工程里的调用可以直接删掉。
 
+## 异步请求
+
+所有联网函数都返回可移动的 `qqmusic_api::Async<T>`。URL 拼接、歌词解析和本地会话查询仍直接返回结果。
+每个操作在首次 `co_await` 或 `.start()` 时启动，只能消费一次。直接等待无需创建 future。
+
+```cpp
+import std;
+import qq_music_api;
+
+qqmusic_api::Async<std::size_t> cover_size(std::string mid) {
+  auto bytes = co_await qqmusic_api::album::get_album_cover(150, mid);
+  co_return bytes.size();
+}
+
+int main() {
+  auto size = cover_size("003DFRzD192KKD").start();
+  std::println("{}", size.get());
+}
+```
+
+库内的 libcurl multi 事件循环复用连接，最多同时传输 12 个请求，内存响应上限 8 MiB，
+传输超时 30 秒。封面请求在建连前预留 16 毫秒供快速滚动时取消。
+歌曲下载直接写入目标目录下的临时文件，不受内存响应上限限制。下载完成后才替换目标文件。
+图片请求失败时返回空串。调用方可用 `try/catch` 接收歌单请求的异常。
+协程等待时将挂起帧的所有权交给请求。默认在完成线程恢复，请勿在该线程阻塞等待其他请求。
+调用方的 promise 可实现 `stop_requested()` 取消整条等待链，或实现
+`schedule_resume(handle)` 接管恢复调度。两者均需保证不抛异常。
+
 ## 使用方式
 
 ```cpp
+import std;
 import qq_music_api;
 
+qqmusic_api::Async<std::size_t> load_songs() {
+  const auto list = co_await qqmusic_api::playlist::get_user_playlists();
+  if (list.data.disslist.empty()) co_return 0;
+  const auto tid = list.data.disslist.front().tid;
+  auto page = co_await qqmusic_api::playlist::get_user_playlists_detail(tid, 0, 20);
+  co_return page.req_1.data.songlist.size();
+}
+
 int main() {
-  // 登录态：从 cookie.txt 读取（自动解析 QQ 号），或用 set_cookie 回填已保存的 cookie
-  qqmusic_session.loginFromFile();
-
-  // 获取用户歌单列表
-  auto list = qqmusic_api::playlist::get_user_playlists();
-  for (auto &pl : list.data.disslist) {
-    yuri::info("歌单: {} (tid: {})", pl.diss_name, pl.tid);
-  }
-
-  // 获取当前登录用户信息
-  auto user_info = qqmusic_api::user::get_user_info();
-  yuri::info("昵称: {}", user_info.data.creator.nick);
-
-  // 获取歌单详情
-  auto detail = qqmusic_api::playlist::get_user_playlists_detail(tid, 0, 20);
-  for (auto &song : detail.req_1.data.songlist) {
-    yuri::info("歌曲: {} - {}", song.name, song.singer[0].name);
-  }
-
-  // 获取歌曲下载链接
-  std::string url = qqmusic_api::song::get_song_download_url("歌曲mid");
-  // 指定格式
-  url = qqmusic_api::song::get_song_download_url("歌曲mid", qqmusic_api::song::flac_format);
-
-  // 获取并解析歌词，查询 30 秒处的歌词行
-  const auto lines = qqmusic_api::song::parse_lrc(qqmusic_api::song::get_song_lyrics("歌曲mid"));
-  yuri::info("歌词: {}", qqmusic_api::song::line_at(lines, 30000));
-
-  // 获取雷达「猜你喜欢」的推荐歌曲，每次调用返回一批不同的推荐
-  const auto guess = qqmusic_api::radio::get_guess_you_like();
-  for (auto &song : guess.req_1.data.tracks) {
-    yuri::info("推荐歌曲: {} - {}", song.name, song.singer[0].name);
-  }
-
-  // 获取当前账号的「每日30首」
-  const auto daily = qqmusic_api::radio::get_daily_recommend();
-  if (daily.code == 0) {
-    for (const auto &song : daily.songs) {
-      yuri::info("每日推荐: {} ({})", song.name, song.mid);
-    }
-  }
+  qqmusic_session->login_from_file();
+  std::println("{}", load_songs().start().get());
 }
 ```
 
 ### 登录与续期
 
-API 库只负责产码、内部轮询、状态回调推送和更新认证会话，二维码渲染与 cookie 持久化由调用方完成：
+`auth::login(stop)` 获取二维码。展示 `image` 中的 PNG 后将 `qrsig` 交给
+`auth::wait_for_login`。每轮登录使用独立的 `std::stop_source`，关闭面板时调用
+`request_stop()`。轮询间隔由网络事件循环调度。中间状态回调在完成线程触发。
 
 ```cpp
-import qq_music_api;
+namespace auth = qqmusic_api::auth;
 
-// 启动时：回填已保存的 cookie（或 loginFromFile），续期失败则引导重新扫码
-qqmusic_session.set_cookie(saved_cookie);
-if (qqmusic_api::auth::check_expired()) {
-  auto refreshed = qqmusic_api::auth::refresh();
-  if (refreshed.success) {
-    saved_cookie = refreshed.cookie;   // 持久化新 cookie，供下次启动回填
-    // refreshed.expires_in = 刷新后 musickey 剩余有效秒数
-  } else {
-    // code 为登录相关错误码（如 1000/10006）时需要重新扫码
-  }
+qqmusic_api::Async<bool> sign_in(std::stop_token stop) {
+  auto qr = co_await auth::login(stop);
+  if (!qr.success || stop.stop_requested()) co_return false;
+  // 在此处展示 qr.image 中的 PNG 数据。
+  auto status = co_await auth::wait_for_login(std::move(qr.qrsig), {}, stop);
+  if (stop.stop_requested() || status.state != auth::QrState::Done) co_return false;
+  qqmusic_session->set_cookie(status.cookie);
+  co_return true;
 }
-// 平时也可本地查剩余有效期（无需请求服务端）：
-// qqmusic_session.expires_in()
-
-// 扫码登录：库内部轮询，状态变化经回调推送（回调在轮询线程触发，UI 需切回主线程）
-auto qr = qqmusic_api::auth::login([](const qqmusic_api::auth::QrStatus &status) {
-  switch (status.state) {
-    case qqmusic_api::auth::QrState::Done:
-      saved_cookie = status.cookie;    // 保存完整凭证；qqmusic_session 已同步
-      break;
-    case qqmusic_api::auth::QrState::Expired:
-      // 重新调用 login() 换新码
-      break;
-    default:
-      break;                           // Waiting / Scanned 展示 status.message 即可
-  }
-});
-// 展示 qr.image（PNG 字节）
-qqmusic_api::auth::cancel();           // 关闭登录界面时停止轮询
 ```
+
+扫码成功和续期成功都会返回新 Cookie。调用方确认请求仍然有效后，用
+`qqmusic_session->set_cookie(...)` 应用凭证并自行持久化。
 
 ## API 列表
 
@@ -121,17 +104,23 @@ qqmusic_api::auth::cancel();           // 关闭登录界面时停止轮询
 
 | 函数 | 说明 |
 |------|------|
-| `login(on_update)` | 发起扫码登录：获取 QQ 登录二维码（PNG 字节）并启动内部轮询线程，无需登录态；每次状态变化调用 `on_update`（轮询线程触发，参数为 `QrStatus{state, message, has_credential, cookie, qq}`）。返回 `LoginResult{success, image, message}`；重复调用自动取消上一次 |
-| `cancel()` | 停止轮询并等待线程退出（关闭登录界面时调用） |
-| `refresh()` | 凭证续期：优先用 cookie 中 `psrf_*` 完整字段刷新，失败降级为 musickey 续期（90 天）。返回 `RefreshResult{success, code, message, cookie, expires_in}`，成功时新 cookie 已同步到 `qqmusic_session`，`expires_in` 为刷新后 musickey 剩余有效秒数 |
-| `check_expired()` | 服务端校验登录态，`true` 表示已过期或未登录（网络异常按未过期处理） |
+| `login(stop)` | 返回二维码及签名 |
+| `wait_for_login(qrsig, on_update, stop)` | 等待扫码和授权，返回最终状态及凭证，取消返回 `Cancelled` |
+| `refresh()` | 优先刷新完整凭证，失败后尝试 musickey 续期 |
+| `check_expired()` | 检查服务端登录态，网络异常时按未过期处理 |
 
-`QrState` 状态枚举：`Waiting`（等待扫描）→ `Scanned`（已扫描，待手机确认）→ `Done`（登录成功）；终态还有 `Expired`（过期，可重新 `login`）、`Refused`（用户拒绝）、`Failed`（流程失败，`message` 说明原因）。
+### 命名空间 `qqmusic_api::album`
+
+| 函数 | 说明 |
+|------|------|
+| `get_album_cover_url(size, mid)` | 构造专辑封面地址，无网络请求 |
+| `get_album_cover(size, mid)` | 获取封面图片字节 |
 
 ### 命名空间 `qqmusic_api::user`
 
 | 函数 | 说明 |
 |------|------|
+| `get_avatar(url)` | 获取头像图片字节 |
 | `get_user_info()` | 获取当前登录用户信息（需 cookie） |
 
 ### 命名空间 `qqmusic_api::playlist`
@@ -149,6 +138,7 @@ qqmusic_api::auth::cancel();           // 关闭登录界面时停止轮询
 |------|------|
 | `get_song_info(mid)` | 按 mid 查询歌曲详情，返回 `std::optional<SonglistType>`（无需登录） |
 | `get_song_download_url(mid, format = m4a_format)` | 获取歌曲下载链接（需 QQ + cookie） |
+| `download_song_file(url, path)` | 流式下载文件，成功时返回 true |
 | `get_song_lyrics(mid)` | 获取解码后的 LRC 歌词原文（无需登录，无歌词或请求失败时返回空字符串） |
 | `parse_lrc(lrc)` | 解析 LRC 原文，兼容 `[mm:ss.xx]` 与 `[mm:ss:xx]` 时间标签，展开重复时间标签并按时间排序，返回 `LrcLine` 列表（原文不是合法 UTF-8 或含 NUL 时为空） |
 | `line_at(lines, position_ms)` | 查询播放时间（毫秒）对应的歌词行，尚未开始时返回空 |
@@ -172,14 +162,14 @@ qqmusic_api::auth::cancel();           // 关闭登录界面时停止轮询
 
 ### 认证会话
 
-导入 `qq_music_api` 后可使用全局认证会话 `qqmusic_session`，其类型为 `AuthSession`。
+导入 `qq_music_api` 后可使用全局认证会话 `qqmusic_session`，其类型为 `AuthSession *`。
 
 | 成员 | 说明 |
 |------|------|
-| `qqmusic_session.qq()` | 用户 QQ 号（只读，由 cookie 解析） |
-| `qqmusic_session.cookie()` | 用户 cookie（只读） |
-| `qqmusic_session.get_cookie_value(name)` | 读取指定 Cookie 字段，找不到时返回空字符串 |
-| `qqmusic_session.has_login()` | 是否已登录 |
-| `qqmusic_session.expires_in()` | musickey 剩余有效秒数（实时计算）：`>0` 剩余，`0` 字段缺失（旧 cookie，续期一次后可用），`<0` 已过期 |
-| `qqmusic_session.set_cookie(content)` | 回填完整 Cookie 头，解析 QQ 号并刷新登录状态 |
-| `qqmusic_session.loginFromFile(path = "cookie.txt")` | 从文件读取 cookie |
+| `qqmusic_session->qq()` | 用户 QQ 号（只读，由 cookie 解析） |
+| `qqmusic_session->cookie()` | 用户 cookie（只读） |
+| `qqmusic_session->get_cookie_value(name)` | 读取指定 Cookie 字段，找不到时返回空字符串 |
+| `qqmusic_session->has_login()` | 是否已登录 |
+| `qqmusic_session->expires_in()` | musickey 剩余有效秒数（实时计算）：`>0` 剩余，`0` 字段缺失（旧 cookie，续期一次后可用），`<0` 已过期 |
+| `qqmusic_session->set_cookie(content)` | 回填完整 Cookie 头，解析 QQ 号并刷新登录状态 |
+| `qqmusic_session->login_from_file(path = "cookie.txt")` | 从文件读取 cookie |

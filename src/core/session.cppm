@@ -7,6 +7,12 @@ export module qq_music_api:session;
 import std;
 import :log;
 
+/** 一次异步操作使用同一份登录凭证，后续换号不会改变已提交的请求。 */
+struct SessionCredentials {
+  std::string qq;
+  std::string cookie;
+};
+
 class AuthSession final {
 public:
   AuthSession() = default;
@@ -27,19 +33,30 @@ public:
   /**
    * 获取cookie里的value
    */
-  std::string get_cookie_value(std::string_view name) const;
+  std::string get_cookie_value(std::string_view name) const {
+    const std::lock_guard lock(mutex_);
+    return cookie_value_locked(name);
+  }
+
+  /** 复制登录态，避免网络线程持有会话字符串的引用。 */
+  SessionCredentials credentials() const {
+    const std::lock_guard lock(mutex_);
+    return { qq_, cookie_ };
+  }
 
   /**
    * 获取cookie
    */
-  const std::string &cookie() const {
+  std::string cookie() const {
+    const std::lock_guard lock(mutex_);
     return cookie_;
   }
 
   /**
    * 获取qq
    */
-  const std::string &qq() const {
+  std::string qq() const {
+    const std::lock_guard lock(mutex_);
     return qq_;
   }
 
@@ -47,6 +64,7 @@ public:
    * 是否登录
    */
   bool has_login() const {
+    const std::lock_guard lock(mutex_);
     return has_login_;
   }
 
@@ -78,9 +96,15 @@ public:
   }
 
 private:
-  std::string qq_;         // 用户qq
-  std::string cookie_;     // 用户cookie
-  bool has_login_ = false; // 是否登录
+  /** 在持锁状态下读取单个字段。
+   * @param name 字段名称
+   */
+  std::string cookie_value_locked(std::string_view name) const;
+
+  mutable std::mutex mutex_; // 保护登录态快照和更新
+  std::string qq_;           // 用户qq
+  std::string cookie_;       // 用户cookie
+  bool has_login_ = false;   // 是否登录
 };
 
 std::string trim_cookie_part(std::string_view value) {
@@ -105,13 +129,14 @@ std::string normalize_qq(const std::string_view value) {
 }
 
 void AuthSession::set_cookie(const std::string_view content) {
+  const std::lock_guard lock(mutex_);
   cookie_ = content;
   qq_.clear();
   has_login_ = false;
 
   // 加载qq号
   for (const std::string_view name : { "uin", "p_uin", "ptui_loginuin" }) {
-    if (auto value = normalize_qq(get_cookie_value(name)); !value.empty()) {
+    if (auto value = normalize_qq(cookie_value_locked(name)); !value.empty()) {
       qq_ = value;
       break;
     }
@@ -122,19 +147,20 @@ void AuthSession::set_cookie(const std::string_view content) {
   }
 
   for (const std::string_view name : { "qm_keyst", "qqmusic_key", "p_skey", "skey" }) {
-    if (!get_cookie_value(name).empty()) {
+    if (!cookie_value_locked(name).empty()) {
       has_login_ = true;
       break;
     }
   }
 }
 
-std::string AuthSession::get_cookie_value(const std::string_view name) const {
+std::string AuthSession::cookie_value_locked(const std::string_view name) const {
   std::size_t pos = 0;
   while (pos < cookie_.size()) {
     const auto end = cookie_.find(';', pos);
-    const auto part =
-      cookie_.substr(pos, end == std::string_view::npos ? cookie_.size() - pos : end - pos);
+    const auto part = std::string_view(cookie_).substr(
+      pos, end == std::string_view::npos ? cookie_.size() - pos : end - pos
+    );
     if (const auto eq = part.find('='); eq != std::string_view::npos) {
       const auto key = trim_cookie_part(part.substr(0, eq));
       if (key == name) {
@@ -151,8 +177,9 @@ std::string AuthSession::get_cookie_value(const std::string_view name) const {
 }
 
 std::int64_t AuthSession::expires_in() const {
-  const auto created = get_cookie_value("psrf_musickey_createtime");
-  const auto expires = get_cookie_value("psrf_musickey_expiresin");
+  const std::lock_guard lock(mutex_);
+  const auto created = cookie_value_locked("psrf_musickey_createtime");
+  const auto expires = cookie_value_locked("psrf_musickey_expiresin");
   if (created.empty() || expires.empty()) {
     return 0;
   }
@@ -168,9 +195,9 @@ std::int64_t AuthSession::expires_in() const {
   }
 }
 
-AuthSession* instance() {
+AuthSession *instance() {
   static AuthSession auth_session;
   return &auth_session;
 }
 
-export AuthSession* qqmusic_session = instance();
+export AuthSession *qqmusic_session = instance();

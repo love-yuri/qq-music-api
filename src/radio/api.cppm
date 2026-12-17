@@ -6,6 +6,7 @@ module;
 export module qq_music_api:radio_detail;
 
 import std;
+import :async;
 import :session;
 import :playlist_detail;
 import :radio_result;
@@ -19,11 +20,7 @@ namespace qqmusic_api::radio::detail {
  * @param num 首曲之后追加的歌曲数量，目前不生效
  * @return 推荐歌曲及推荐理由，未登录时 req_1.code 为 1000
  */
-RadioGuessYouLikeResult get_guess_you_like(const bool first_play = true, const int num = 9) {
-  if (qqmusic_session->qq().empty() || qqmusic_session->cookie().empty()) {
-    throw std::runtime_error(std::format("{} 需要用户qq以及cookie!", __FUNCTION__));
-  }
-
+Async<RadioGuessYouLikeResult> get_guess_you_like(const bool first_play = true, const int num = 9) {
   constexpr std::string_view sign_data_json = R"(
     {{
       "comm": {{
@@ -43,8 +40,9 @@ RadioGuessYouLikeResult get_guess_you_like(const bool first_play = true, const i
   )";
 
   const auto sign_json = std::format(sign_data_json, first_play ? 1 : 0, num);
-  const auto response = playlist::detail::playlist_api_base(sign_json);
-  return read_json<RadioGuessYouLikeResult, kSkipNullOptions>(response);
+  const auto response =
+    co_await playlist::detail::playlist_api_base(sign_json, qqmusic_session->credentials());
+  co_return read_json<RadioGuessYouLikeResult, kSkipNullOptions>(response);
 }
 
 } // namespace qqmusic_api::radio::detail
