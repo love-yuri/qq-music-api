@@ -126,6 +126,7 @@ std::optional<int> parse_integer(std::string_view text) {
 
 /**
  * 将 LRC 时间标签转换为毫秒。
+ * 支持 `[mm:ss.xx]` 与旧式 `[mm:ss:xx]` 两种小数分隔写法。
  * @param tag LRC 时间标签内容，不含方括号
  * @return 时间戳，格式错误时为空
  */
@@ -135,16 +136,17 @@ std::optional<std::int64_t> parse_timestamp(const std::string_view tag) {
     return std::nullopt;
   }
   const auto seconds_tag = tag.substr(colon + 1);
-  const auto dot = seconds_tag.find('.');
+  // 部分歌词用冒号分隔秒和小数，例如 [00:06:94]，与小数点写法含义相同
+  const auto separator = seconds_tag.find_first_of(".:");
   const auto minutes = parse_integer(tag.substr(0, colon));
-  const auto seconds = parse_integer(seconds_tag.substr(0, dot));
+  const auto seconds = parse_integer(seconds_tag.substr(0, separator));
   if (!minutes || *minutes < 0 || !seconds || *seconds < 0 || *seconds >= 60) {
     return std::nullopt;
   }
 
   std::int64_t millis = (static_cast<std::int64_t>(*minutes) * 60 + *seconds) * 1000;
-  if (dot != std::string_view::npos) {
-    const auto fraction = seconds_tag.substr(dot + 1);
+  if (separator != std::string_view::npos) {
+    const auto fraction = seconds_tag.substr(separator + 1);
     if (
       fraction.empty() || fraction.size() > 3
       || fraction.find_first_not_of("0123456789") != std::string_view::npos
