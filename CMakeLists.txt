@@ -59,6 +59,12 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     Threads::Threads
     glaze::glaze
 )
+if(ANDROID)
+    # 交叉编译的静态 libcurl 需要显式链接 TLS 与压缩库
+    find_package(OpenSSL REQUIRED)
+    find_package(ZLIB REQUIRED)
+    target_link_libraries(${PROJECT_NAME} PUBLIC OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB)
+endif()
 
 # Modules
 target_sources(${PROJECT_NAME}

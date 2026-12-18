@@ -393,6 +393,20 @@ bool Transfer::start(CURLM *multi) try {
   )
     return false;
 #endif
+#ifdef __ANDROID__
+  // Android 系统 CA 目录无法被静态 OpenSSL 的 CAPATH 校验，优先使用应用解包的 CA bundle
+  const auto ca_bundle = std::filesystem::absolute("resources/cacert.pem");
+  if (std::filesystem::exists(ca_bundle)) {
+    if (curl_easy_setopt(handle, CURLOPT_CAINFO, ca_bundle.c_str()) != CURLE_OK) return false;
+  } else {
+    const char *ca_path = "/system/etc/security/cacerts";
+    if (!std::filesystem::exists(ca_path)) {
+      const auto *const apex_path = "/apex/com.android.conscrypt/cacerts";
+      if (std::filesystem::exists(apex_path)) ca_path = apex_path;
+    }
+    if (curl_easy_setopt(handle, CURLOPT_CAPATH, ca_path) != CURLE_OK) return false;
+  }
+#endif
   auto &options = request.options;
   if (!options.params.empty()) {
     auto query = build_query_string(handle, options.params);
